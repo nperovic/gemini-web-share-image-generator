@@ -1,0 +1,1673 @@
+// ==UserScript==
+// @name         Gemini 網頁版對話與選取文字分享圖生成
+// @namespace    https://gemini.google.com/
+// @version      2.4.1
+// @description  與 Gemini 原生「問問 Gemini」無縫合併為單一膠囊選單，反白文字即可生成金句分享卡，也支援整段對話長圖；零串流卡頓最佳化，預設使用瀏覽器字型並支援自訂字型、寬度、字級與單一資訊欄位置
+// @author       Nikola
+// @match        https://gemini.google.com/*
+// @require      https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js
+// @grant        GM_xmlhttpRequest
+// @icon         https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg
+// @connect      *
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  const BTN_ID = 'gemini-share-img-fab';
+  const SEL_BTN_ID = 'gemini-share-sel-popover';
+  const NATIVE_BTN_ATTR = 'data-gemini-share-injected';
+  const MERGED_MENU_ATTR = 'data-gemini-share-merged';
+  const MERGED_STYLE_ID = 'gemini-share-merged-menu-style';
+  const MODAL_ID = 'gemini-share-img-modal';
+  const STORAGE_KEY = 'gemini_share_card_prefs_v2';
+  const GEMINI_LOGO_URL = 'https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg';
+
+  const DEFAULT_PREFS = {
+    themeKey: 'dark',
+    metaPosition: 'bottom', // 'top' | 'bottom' | 'none'
+    showLogo: true,
+    showDateInfo: true,
+    showQr: false,
+    useCurrentUrl: false,
+    cardWidth: 440,
+    fontSize: 15,
+    customFont: '',
+    contextHighlight: true,
+  };
+
+  function loadPrefs() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      return { ...DEFAULT_PREFS, ...saved };
+    } catch {
+      return { ...DEFAULT_PREFS };
+    }
+  }
+
+  let saveTimer = null;
+  function savePrefsDebounced(prefs) {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+      } catch {}
+    }, 300);
+  }
+
+  const THEMES = {
+    dark: {
+      cardBg: '#16171a',
+      metaBg: '#16171a',
+      text: '#e5e7eb',
+      strong: '#ffffff',
+      highlight: '#ffffff',
+      fadedText: 'rgba(229, 231, 235, 0.28)',
+      quoteMark: 'rgba(255, 255, 255, 0.055)',
+      muted: '#8b8e95',
+      divider: '#282a30',
+      userBg: '#2b2d33',
+      userText: '#f3f4f6',
+      quoteBorder: '#4b4e57',
+      quoteText: '#d1d5db',
+      tableWrapBg: '#121316',
+      tableHeaderBg: '#1c1e22',
+      tableBorder: '#2a2c32',
+      codeBg: '#101114',
+      codeHeaderBg: '#191b1f',
+      codeText: '#e2e8f0',
+      inlineCodeBg: '#26282e',
+      link: '#8ab4f8',
+      qrWrapBg: '#ffffff',
+      qrDark: '#111111',
+    },
+    light: {
+      cardBg: '#ffffff',
+      metaBg: '#ffffff',
+      text: '#1f2937',
+      strong: '#111827',
+      highlight: '#111827',
+      fadedText: 'rgba(31, 41, 55, 0.28)',
+      quoteMark: 'rgba(17, 24, 39, 0.055)',
+      muted: '#6b7280',
+      divider: '#e5e7eb',
+      userBg: '#eef2ff',
+      userText: '#1e293b',
+      quoteBorder: '#cbd5e1',
+      quoteText: '#4b5563',
+      tableWrapBg: '#f9fafb',
+      tableHeaderBg: '#f3f4f6',
+      tableBorder: '#e5e7eb',
+      codeBg: '#f8fafc',
+      codeHeaderBg: '#f1f5f9',
+      codeText: '#1e293b',
+      inlineCodeBg: '#f1f5f9',
+      link: '#1a73e8',
+      qrWrapBg: '#ffffff',
+      qrDark: '#111111',
+    },
+  };
+
+  // ===== DOM 工具（零 innerHTML，完全相容 Trusted Types） =====
+  function el(tag, styles = {}, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    Object.assign(node.style, styles);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'text') node.textContent = v;
+      else if (k === 'className') node.className = v;
+      else if (k.startsWith('on') && typeof v === 'function') {
+        node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else {
+        node.setAttribute(k, v);
+      }
+    }
+    for (const child of children) {
+      if (child == null) continue;
+      node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+    }
+    return node;
+  }
+
+  function svgEl(tag, attrs = {}, children = []) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      node.setAttribute(k, String(v));
+    }
+    for (const child of children) {
+      if (child) node.appendChild(child);
+    }
+    return node;
+  }
+
+  function formatDateISO(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function showToast(msg, isError = false) {
+    const toast = el('div', {
+      position: 'fixed',
+      bottom: '84px',
+      right: '24px',
+      zIndex: '2147483647',
+      padding: '10px 16px',
+      borderRadius: '10px',
+      background: isError ? '#991b1b' : '#26282e',
+      color: '#ffffff',
+      fontSize: '13px',
+      boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+      border: '1px solid rgba(255,255,255,0.12)',
+      transition: 'opacity 0.25s',
+    }, { text: msg });
+    document.body.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      setTimeout(() => toast.remove(), 260);
+    }, 2200);
+  }
+
+  function ensureMergedMenuStyle() {
+    if (document.getElementById(MERGED_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = MERGED_STYLE_ID;
+    style.textContent = `
+      highlight-to-ask-menu[${MERGED_MENU_ATTR}="1"] gem-button,
+      highlight-to-ask-menu[${MERGED_MENU_ATTR}="1"] button.mdc-button,
+      highlight-to-ask-menu[${MERGED_MENU_ATTR}="1"] button.mdc-button::before,
+      highlight-to-ask-menu[${MERGED_MENU_ATTR}="1"] .mat-mdc-button-persistent-ripple,
+      highlight-to-ask-menu[${MERGED_MENU_ATTR}="1"] .mat-mdc-button-ripple {
+        background: transparent !important;
+        background-color: transparent !important;
+        box-shadow: none !important;
+        border: none !important;
+        border-radius: 0 !important;
+      }
+      highlight-to-ask-menu[${MERGED_MENU_ATTR}="1"] button.mdc-button:hover {
+        background-color: rgba(128, 128, 128, 0.14) !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // ===== 擷取選取文字與上下文（零 reflow） =====
+  function captureCurrentSelection() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+
+    const text = sel.toString().trim();
+    if (!text) return null;
+
+    const range = sel.getRangeAt(0);
+    const modal = document.getElementById(MODAL_ID);
+    if (modal && modal.contains(range.commonAncestorContainer)) return null;
+
+    const fragment = range.cloneContents();
+    const wrapper = document.createElement('div');
+    wrapper.appendChild(fragment);
+
+    let block = range.commonAncestorContainer;
+    if (block.nodeType === Node.TEXT_NODE) block = block.parentElement;
+    const blockContainer =
+      block?.closest?.('p, li, blockquote, td, th, .query-text') ||
+      block?.closest?.('message-content, user-query') ||
+      block;
+
+    let beforeText = '';
+    let afterText = '';
+
+    if (blockContainer) {
+      try {
+        const beforeRange = document.createRange();
+        beforeRange.selectNodeContents(blockContainer);
+        beforeRange.setEnd(range.startContainer, range.startOffset);
+        beforeText = beforeRange.toString().replace(/\s+/g, ' ');
+      } catch {}
+
+      try {
+        const afterRange = document.createRange();
+        afterRange.selectNodeContents(blockContainer);
+        afterRange.setStart(range.endContainer, range.endOffset);
+        afterText = afterRange.toString().replace(/\s+/g, ' ');
+      } catch {}
+
+      const prevEl = blockContainer.previousElementSibling;
+      if (beforeText.trim().length < 18 && prevEl && !prevEl.closest('button, model-thoughts')) {
+        const prevTxt = (prevEl.textContent || '').trim().replace(/\s+/g, ' ');
+        if (prevTxt) {
+          beforeText = prevTxt.slice(-45) + (beforeText.trim() ? '\n' + beforeText : '\n');
+        }
+      }
+      const nextEl = blockContainer.nextElementSibling;
+      if (afterText.trim().length < 24 && nextEl && !nextEl.closest('button, model-thoughts')) {
+        const nextTxt = (nextEl.textContent || '').trim().replace(/\s+/g, ' ');
+        if (nextTxt) {
+          afterText = (afterText.trim() ? afterText + '\n' : '\n') + nextTxt.slice(0, 65);
+        }
+      }
+    }
+
+    if (beforeText.length > 65) beforeText = beforeText.slice(-65);
+    if (afterText.length > 85) afterText = afterText.slice(0, 85);
+
+    const hasComplexNodes = Boolean(wrapper.querySelector('table, pre, code-block, ul, ol, h1, h2, h3, img'));
+
+    return { text, wrapper, beforeText, afterText, hasComplexNodes };
+  }
+
+  // ===== 擷取完整對話輪次（延遲呼叫＋零 reflow） =====
+  function hasAnyConversation() {
+    return Boolean(document.querySelector('div.conversation-container, user-query, model-response'));
+  }
+
+  function extractTurns() {
+    const turns = [];
+    const containers = document.querySelectorAll('div.conversation-container');
+
+    if (containers.length > 0) {
+      containers.forEach((box, idx) => {
+        const uq = box.querySelector('user-query');
+        const mr = box.querySelector('model-response');
+        const userText = extractUserText(uq);
+        const modelNode = extractModelContentNode(mr);
+        if (userText || modelNode) {
+          turns.push({ index: idx, userText, modelNode });
+        }
+      });
+      return turns;
+    }
+
+    const nodes = document.querySelectorAll('user-query, model-response');
+    let current = null;
+    nodes.forEach((node) => {
+      const tag = node.tagName.toLowerCase();
+      if (tag === 'user-query') {
+        if (current) turns.push(current);
+        current = { index: turns.length, userText: extractUserText(node), modelNode: null };
+      } else if (tag === 'model-response') {
+        if (!current) current = { index: turns.length, userText: '', modelNode: null };
+        current.modelNode = extractModelContentNode(node);
+        turns.push(current);
+        current = null;
+      }
+    });
+    if (current) turns.push(current);
+    return turns;
+  }
+
+  function extractUserText(uq) {
+    if (!uq) return '';
+    const lines = uq.querySelectorAll('.query-text-line');
+    if (lines.length > 0) {
+      return Array.from(lines).map((l) => l.textContent.trim()).join('\n').trim();
+    }
+    const qt = uq.querySelector('.query-text, [class*="query-text"]');
+    return (qt ? qt.textContent : uq.textContent).trim();
+  }
+
+  function extractModelContentNode(mr) {
+    if (!mr) return null;
+    return (
+      mr.querySelector('message-content .markdown') ||
+      mr.querySelector('.markdown-main-panel') ||
+      mr.querySelector('message-content') ||
+      mr
+    );
+  }
+
+  // ===== 淨化並套用內聯樣式 =====
+  function buildCleanContent(sourceNode, theme, baseFontSize) {
+    const fs = (ratio) => `${(baseFontSize * ratio).toFixed(1)}px`;
+
+    const root = el('div', {
+      fontSize: `${baseFontSize}px`,
+      lineHeight: '1.72',
+      color: theme.text,
+      wordBreak: 'break-word',
+    });
+
+    if (!sourceNode) return root;
+
+    const SKIP_TAGS = new Set([
+      'SCRIPT', 'STYLE', 'BUTTON', 'MAT-ICON', 'SVG',
+      'MODEL-THOUGHTS', 'RESPONSE-ACTIONS', 'TTS-CONTROL',
+      'COPY-BUTTON', 'EXPORT-TO-SHEETS-BUTTON',
+    ]);
+
+    function walk(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        return node.textContent ? document.createTextNode(node.textContent) : null;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return null;
+
+      const tag = node.tagName.toUpperCase();
+      if (SKIP_TAGS.has(tag)) return null;
+
+      const cls = typeof node.className === 'string' ? node.className : '';
+      if (
+        cls.includes('cdk-visually-hidden') ||
+        cls.includes('thoughts') ||
+        cls.includes('table-footer') ||
+        cls.includes('code-block-decoration') ||
+        node.getAttribute('aria-hidden') === 'true'
+      ) {
+        return null;
+      }
+
+      if (tag === 'CODE-BLOCK' || tag === 'PRE') {
+        const langEl = node.querySelector('.code-block-decoration span, [class*="language"]');
+        const lang = langEl ? langEl.textContent.trim() : '';
+        const codeEl = node.querySelector('code') || node;
+        const codeText = codeEl.textContent.replace(/^\n+|\n+$/g, '');
+
+        const children = [];
+        if (lang) {
+          children.push(
+            el('div', {
+              padding: '6px 12px',
+              background: theme.codeHeaderBg,
+              borderBottom: `1px solid ${theme.tableBorder}`,
+              fontSize: fs(0.78),
+              color: theme.muted,
+              fontFamily: 'monospace',
+            }, { text: lang })
+          );
+        }
+        children.push(
+          el('pre', {
+            margin: '0',
+            padding: '12px',
+            overflow: 'hidden',
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-all',
+            fontSize: fs(0.86),
+            lineHeight: '1.55',
+            color: theme.codeText,
+            fontFamily: 'monospace',
+          }, { text: codeText })
+        );
+
+        return el('div', {
+          margin: '12px 0',
+          borderRadius: '10px',
+          border: `1px solid ${theme.tableBorder}`,
+          background: theme.codeBg,
+          overflow: 'hidden',
+        }, {}, children);
+      }
+
+      if (tag === 'TABLE') {
+        const table = el('table', {
+          width: '100%',
+          borderCollapse: 'collapse',
+          fontSize: fs(0.88),
+          lineHeight: '1.5',
+          color: theme.text,
+        });
+
+        node.querySelectorAll('tr').forEach((tr, rIdx) => {
+          const newTr = el('tr');
+          tr.querySelectorAll('th, td').forEach((cell, cIdx) => {
+            const isTh = cell.tagName.toUpperCase() === 'TH' || rIdx === 0;
+            const newCell = el(isTh ? 'th' : 'td', {
+              padding: '9px 11px',
+              textAlign: 'left',
+              fontWeight: isTh ? '600' : '400',
+              color: isTh ? theme.strong : theme.text,
+              background: isTh ? theme.tableHeaderBg : 'transparent',
+              borderTop: `1px solid ${theme.tableBorder}`,
+              borderLeft: cIdx > 0 ? `1px solid ${theme.tableBorder}` : 'none',
+              verticalAlign: 'top',
+            });
+            appendWalkedChildren(cell, newCell);
+            newTr.appendChild(newCell);
+          });
+          table.appendChild(newTr);
+        });
+
+        return el('div', {
+          margin: '12px 0',
+          borderRadius: '10px',
+          border: `1px solid ${theme.tableBorder}`,
+          background: theme.tableWrapBg,
+          overflow: 'hidden',
+        }, {}, [table]);
+      }
+
+      if (tag === 'IMG') {
+        const src = node.getAttribute('src');
+        if (!src) return null;
+        return el('img', {
+          maxWidth: '100%',
+          borderRadius: '8px',
+          margin: '8px 0',
+          display: 'block',
+        }, { src, 'data-orig-src': src });
+      }
+
+      if (/^H[1-6]$/.test(tag)) {
+        const ratios = { H1: 1.28, H2: 1.16, H3: 1.06, H4: 1.02, H5: 1, H6: 1 };
+        const h = el(tag.toLowerCase(), {
+          margin: '14px 0 8px 0',
+          fontSize: fs(ratios[tag]),
+          fontWeight: '700',
+          color: theme.strong,
+          lineHeight: '1.45',
+        });
+        appendWalkedChildren(node, h);
+        return h;
+      }
+
+      if (tag === 'P') {
+        const p = el('p', { margin: '0 0 10px 0' });
+        appendWalkedChildren(node, p);
+        return p.childNodes.length ? p : null;
+      }
+
+      if (tag === 'BLOCKQUOTE') {
+        const bq = el('blockquote', {
+          margin: '10px 0',
+          padding: '2px 0 2px 12px',
+          borderLeft: `3px solid ${theme.quoteBorder}`,
+          color: theme.quoteText,
+        });
+        appendWalkedChildren(node, bq);
+        return bq;
+      }
+
+      if (tag === 'UL' || tag === 'OL') {
+        const list = el(tag.toLowerCase(), { margin: '6px 0 10px 0', paddingLeft: '20px' });
+        appendWalkedChildren(node, list);
+        return list;
+      }
+
+      if (tag === 'LI') {
+        const li = el('li', { margin: '4px 0' });
+        appendWalkedChildren(node, li);
+        return li;
+      }
+
+      if (tag === 'STRONG' || tag === 'B') {
+        const b = el('strong', { fontWeight: '700', color: theme.strong });
+        appendWalkedChildren(node, b);
+        return b;
+      }
+      if (tag === 'EM' || tag === 'I') {
+        const em = el('em', { fontStyle: 'italic' });
+        appendWalkedChildren(node, em);
+        return em;
+      }
+      if (tag === 'CODE') {
+        return el('code', {
+          padding: '1px 5px',
+          borderRadius: '4px',
+          background: theme.inlineCodeBg,
+          fontSize: fs(0.88),
+          fontFamily: 'monospace',
+        }, { text: node.textContent });
+      }
+      if (tag === 'A') {
+        const a = el('span', { color: theme.link });
+        appendWalkedChildren(node, a);
+        return a;
+      }
+      if (tag === 'HR') {
+        return el('div', { height: '1px', background: theme.divider, margin: '12px 0' });
+      }
+      if (tag === 'BR') {
+        return document.createElement('br');
+      }
+
+      const frag = document.createDocumentFragment();
+      appendWalkedChildren(node, frag);
+      return frag;
+    }
+
+    function appendWalkedChildren(src, target) {
+      Array.from(src.childNodes).forEach((ch) => {
+        const built = walk(ch);
+        if (built) target.appendChild(built);
+      });
+    }
+
+    appendWalkedChildren(sourceNode, root);
+    return root;
+  }
+
+  // ===== 官方 Gemini Aurora Logo、分享圖示、引號浮水印與 QR Code =====
+  function createGeminiLogoImg(size = 20) {
+    return el('img', {
+      width: `${size}px`,
+      height: `${size}px`,
+      display: 'block',
+      flexShrink: '0',
+    }, {
+      src: GEMINI_LOGO_URL,
+      alt: 'Gemini',
+      'data-orig-src': GEMINI_LOGO_URL,
+      'data-rasterize-svg': '1',
+    });
+  }
+
+  function createShareIconSvg(size = 16) {
+    return svgEl('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }, [
+      svgEl('rect', { x: 3, y: 3, width: 18, height: 18, rx: 3, ry: 3 }),
+      svgEl('circle', { cx: 8.5, cy: 8.5, r: 1.5 }),
+      svgEl('polyline', { points: '21 15 16 10 5 21' }),
+    ]);
+  }
+
+  function createQuoteWatermarkSvg(color) {
+    return svgEl('svg', { width: 72, height: 56, viewBox: '0 0 72 56' }, [
+      svgEl('path', {
+        d: 'M0 30.8V0h29.2v28.6c0 14.2-6.8 23.2-20.4 27.4l-4.2-8.2c7.4-2.8 11.4-8.2 12-17H0zm42.8 0V0H72v28.6c0 14.2-6.8 23.2-20.4 27.4l-4.2-8.2c7.4-2.8 11.4-8.2 12-17H42.8z',
+        fill: color,
+      }),
+    ]);
+  }
+
+  function createQrSvg(url, darkColor) {
+    try {
+      if (typeof window.qrcode !== 'function') return null;
+      const qr = window.qrcode(0, 'M');
+      qr.addData(url);
+      qr.make();
+      const count = qr.getModuleCount();
+      const size = 46;
+      const cell = size / count;
+      const rects = [svgEl('rect', { x: 0, y: 0, width: size, height: size, fill: '#ffffff' })];
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            rects.push(
+              svgEl('rect', {
+                x: (c * cell).toFixed(2),
+                y: (r * cell).toFixed(2),
+                width: (cell + 0.25).toFixed(2),
+                height: (cell + 0.25).toFixed(2),
+                fill: darkColor,
+              })
+            );
+          }
+        }
+      }
+      return svgEl('svg', { width: size, height: size, viewBox: `0 0 ${size} ${size}` }, rects);
+    } catch {
+      return null;
+    }
+  }
+
+  // ===== 單一資訊欄（Logo + 日期聲明 + 可選 QR） =====
+  function buildMetaBar({ theme, prefs, mode, isTop }) {
+    if (prefs.metaPosition === 'none') return null;
+    if (!prefs.showLogo && !prefs.showDateInfo && !prefs.showQr) return null;
+
+    const bar = el('div', {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: '14px',
+      padding: isTop ? '22px 26px 16px 26px' : '16px 26px 22px 26px',
+      background: theme.metaBg,
+      borderBottom: isTop ? `1px solid ${theme.divider}` : 'none',
+      borderTop: !isTop ? `1px solid ${theme.divider}` : 'none',
+    });
+
+    const leftCol = el('div', {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '5px',
+      minWidth: '0',
+    });
+
+    if (prefs.showLogo) {
+      leftCol.appendChild(
+        el('div', { display: 'flex', alignItems: 'center', gap: '7px' }, {}, [
+          createGeminiLogoImg(20),
+          el('span', {
+            fontSize: '16px',
+            fontWeight: '700',
+            color: theme.strong,
+            letterSpacing: '0.2px',
+          }, { text: 'Gemini' }),
+        ])
+      );
+    }
+
+    if (prefs.showDateInfo) {
+      const prefix = mode === 'selection' ? '摘錄於' : '生成於';
+      leftCol.appendChild(
+        el('div', {
+          fontSize: '11.5px',
+          lineHeight: '1.5',
+          color: theme.muted,
+        }, { text: `${prefix} ${formatDateISO()} · 回答由 AI 生成，僅供參考` })
+      );
+    }
+
+    bar.appendChild(leftCol);
+
+    if (prefs.showQr) {
+      const qrUrl = prefs.useCurrentUrl ? location.href : 'https://gemini.google.com';
+      const qrSvg = createQrSvg(qrUrl, theme.qrDark);
+      if (qrSvg) {
+        bar.appendChild(
+          el('div', {
+            padding: '4px',
+            borderRadius: '6px',
+            background: theme.qrWrapBg,
+            lineHeight: '0',
+            flexShrink: '0',
+          }, {}, [qrSvg])
+        );
+      }
+    }
+
+    return bar;
+  }
+
+  // ===== 組裝完整分享卡片 =====
+  function buildShareCard({ mode, selectionData, turns, selectedIndices, prefs }) {
+    const theme = THEMES[prefs.themeKey] || THEMES.dark;
+    const width = Number(prefs.cardWidth) || 440;
+    const fontSize = Number(prefs.fontSize) || 15;
+    const customFont = (prefs.customFont || '').trim();
+
+    const card = el('div', {
+      width: `${width}px`,
+      boxSizing: 'border-box',
+      background: theme.cardBg,
+      color: theme.text,
+      fontFamily: customFont || 'initial',
+      overflow: 'hidden',
+    });
+    card.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+
+    if (prefs.metaPosition === 'top') {
+      const topBar = buildMetaBar({ theme, prefs, mode, isTop: true });
+      if (topBar) card.appendChild(topBar);
+    }
+
+    const body = el('div', {
+      position: 'relative',
+      padding: '26px 26px',
+      overflow: 'hidden',
+    });
+
+    if (mode === 'selection' && selectionData) {
+      const wm = el('div', {
+        position: 'absolute',
+        top: '14px',
+        right: '20px',
+        pointerEvents: 'none',
+        lineHeight: '0',
+      }, {}, [createQuoteWatermarkSvg(theme.quoteMark)]);
+      body.appendChild(wm);
+
+      const contentLayer = el('div', { position: 'relative', zIndex: '1' });
+
+      if (prefs.contextHighlight && !selectionData.hasComplexNodes) {
+        const quoteBox = el('div', {
+          fontSize: `${fontSize}px`,
+          lineHeight: '1.8',
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          position: 'relative',
+        });
+
+        if (selectionData.beforeText) {
+          quoteBox.appendChild(el('span', { color: theme.fadedText }, { text: selectionData.beforeText }));
+        }
+        quoteBox.appendChild(
+          el('span', { color: theme.highlight, fontWeight: '600' }, { text: selectionData.text })
+        );
+        if (selectionData.afterText) {
+          quoteBox.appendChild(el('span', { color: theme.fadedText }, { text: selectionData.afterText }));
+        }
+        contentLayer.appendChild(quoteBox);
+      } else {
+        contentLayer.appendChild(buildCleanContent(selectionData.wrapper, theme, fontSize));
+      }
+
+      body.appendChild(contentLayer);
+    } else {
+      const chosen = turns.filter((t) => selectedIndices.has(t.index));
+      chosen.forEach((turn, idx) => {
+        if (idx > 0) {
+          body.appendChild(el('div', { height: '1px', background: theme.divider, margin: '20px 0' }));
+        }
+
+        if (turn.userText) {
+          const bubbleWrap = el('div', {
+            display: 'flex',
+            justifyContent: 'flex-end',
+            marginBottom: '16px',
+          });
+          bubbleWrap.appendChild(
+            el('div', {
+              maxWidth: '86%',
+              padding: '10px 14px',
+              borderRadius: '14px',
+              background: theme.userBg,
+              color: theme.userText,
+              fontSize: `${fontSize}px`,
+              lineHeight: '1.6',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+            }, { text: turn.userText })
+          );
+          body.appendChild(bubbleWrap);
+        }
+
+        if (turn.modelNode) {
+          body.appendChild(buildCleanContent(turn.modelNode, theme, fontSize));
+        }
+      });
+    }
+
+    card.appendChild(body);
+
+    if (prefs.metaPosition === 'bottom') {
+      const bottomBar = buildMetaBar({ theme, prefs, mode, isTop: false });
+      if (bottomBar) card.appendChild(bottomBar);
+    }
+
+    return card;
+  }
+
+  // ===== 圖片 DataURL 內嵌（SVG 自動光柵化為 PNG） =====
+  const dataUrlCache = new Map();
+
+  function rasterizeDataUrlToPng(dataUrl, size = 96) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = size;
+          c.height = size;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, size, size);
+          resolve(c.toDataURL('image/png'));
+        } catch {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  function fetchAsDataUrl(url, rasterizeSvg = false) {
+    const cacheKey = `${url}|${rasterizeSvg ? '1' : '0'}`;
+    if (dataUrlCache.has(cacheKey)) return Promise.resolve(dataUrlCache.get(cacheKey));
+
+    return new Promise((resolve) => {
+      if (!url || url.startsWith('data:')) return resolve(url);
+      if (typeof GM_xmlhttpRequest !== 'function') return resolve(null);
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        responseType: 'blob',
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300 && res.response) {
+            const reader = new FileReader();
+            reader.onloadend = async () => {
+              let out = reader.result;
+              if (rasterizeSvg && typeof out === 'string') {
+                out = await rasterizeDataUrlToPng(out, 96);
+              }
+              dataUrlCache.set(cacheKey, out);
+              resolve(out);
+            };
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(res.response);
+          } else {
+            resolve(null);
+          }
+        },
+        onerror: () => resolve(null),
+      });
+    });
+  }
+
+  async function inlineCardImages(cardEl) {
+    const imgs = Array.from(cardEl.querySelectorAll('img'));
+    await Promise.all(
+      imgs.map(async (img) => {
+        const orig = img.getAttribute('data-orig-src') || img.src;
+        const rasterize = img.getAttribute('data-rasterize-svg') === '1';
+        const dataUrl = await fetchAsDataUrl(orig, rasterize);
+        if (dataUrl) img.setAttribute('src', dataUrl);
+        else img.remove();
+      })
+    );
+  }
+
+  async function renderCardToPngBlob(cardEl, scale = 2) {
+    const sandbox = el('div', {
+      position: 'fixed',
+      left: '-99999px',
+      top: '0',
+      zIndex: '-1',
+      pointerEvents: 'none',
+    });
+    const clone = cardEl.cloneNode(true);
+    clone.style.borderRadius = '0';
+    clone.style.boxShadow = 'none';
+    sandbox.appendChild(clone);
+    document.body.appendChild(sandbox);
+
+    try {
+      await inlineCardImages(clone);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      const width = Math.ceil(clone.getBoundingClientRect().width || 440);
+      const height = Math.ceil(clone.scrollHeight || clone.getBoundingClientRect().height);
+
+      if (height * scale > 16000) {
+        scale = Math.max(1, Math.floor(16000 / height));
+      }
+
+      const serialized = new XMLSerializer().serializeToString(clone);
+      const svgStr =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+        `<foreignObject width="100%" height="100%">${serialized}</foreignObject>` +
+        `</svg>`;
+
+      const svgDataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
+
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = (e) => reject(e);
+        image.src = svgDataUrl;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width * scale;
+      canvas.height = height * scale;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      return await new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('toBlob failed'))), 'image/png');
+      });
+    } finally {
+      sandbox.remove();
+    }
+  }
+
+  // ===== UI 輔助 =====
+  function makeSegmented(options, currentValue, onChange) {
+    const wrap = el('div', {
+      display: 'flex',
+      gap: '6px',
+      background: '#111215',
+      padding: '4px',
+      borderRadius: '10px',
+      border: '1px solid #2a2c32',
+    });
+    const btns = {};
+
+    function updateStyle(val) {
+      Object.entries(btns).forEach(([k, b]) => {
+        const active = k === val;
+        b.style.background = active ? '#3b82f6' : 'transparent';
+        b.style.color = active ? '#ffffff' : '#9ca3af';
+        b.style.fontWeight = active ? '600' : '400';
+      });
+    }
+
+    options.forEach(([val, label]) => {
+      const b = el('button', {
+        flex: '1',
+        padding: '6px 0',
+        borderRadius: '7px',
+        border: 'none',
+        cursor: 'pointer',
+        fontSize: '12.5px',
+        transition: 'background 0.15s',
+      }, {
+        text: label,
+        onClick: () => {
+          updateStyle(val);
+          onChange(val);
+        },
+      });
+      btns[val] = b;
+      wrap.appendChild(b);
+    });
+
+    updateStyle(currentValue);
+    return wrap;
+  }
+
+  function makeSlider(label, min, max, step, value, unit, onChange) {
+    const valSpan = el('span', { color: '#e5e7eb', fontWeight: '600' }, { text: `${value}${unit}` });
+    const input = el('input', {
+      width: '100%',
+      cursor: 'pointer',
+      accentColor: '#3b82f6',
+      margin: '4px 0 0 0',
+    }, { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) });
+
+    input.addEventListener('input', () => {
+      const num = Number(input.value);
+      valSpan.textContent = `${num}${unit}`;
+      onChange(num);
+    });
+
+    return el('div', {}, {}, [
+      el('div', {
+        display: 'flex',
+        justifyContent: 'space-between',
+        fontSize: '12.5px',
+        color: '#9ca3af',
+      }, {}, [el('span', {}, { text: label }), valSpan]),
+      input,
+    ]);
+  }
+
+  function makeCheckRow(label, checked, onChange) {
+    const cb = el('input', { cursor: 'pointer', accentColor: '#3b82f6' }, { type: 'checkbox' });
+    cb.checked = checked;
+    cb.addEventListener('change', () => onChange(cb.checked));
+    return el('label', {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      fontSize: '12.5px',
+      color: '#d1d5db',
+      cursor: 'pointer',
+    }, {}, [cb, el('span', {}, { text: label })]);
+  }
+
+  // ===== 開啟分享設定與預覽 Modal =====
+  function openShareModal(initialSelection = null) {
+    document.getElementById(MODAL_ID)?.remove();
+    hideSelectionPopover();
+
+    const selectionData = initialSelection || captureCurrentSelection();
+    const hasConv = hasAnyConversation();
+
+    if (!selectionData && !hasConv) {
+      showToast('目前頁面找不到可分享的對話或選取文字', true);
+      return;
+    }
+
+    const prefs = loadPrefs();
+    let mode = selectionData ? 'selection' : 'turns';
+
+    let turns = null;
+    const selectedIndices = new Set();
+
+    function ensureTurnsLoaded() {
+      if (turns !== null) return turns;
+      turns = extractTurns();
+      if (turns.length > 0) {
+        const defaults = turns.length <= 3 ? turns.map((t) => t.index) : [turns[turns.length - 1].index];
+        defaults.forEach((i) => selectedIndices.add(i));
+      }
+      return turns;
+    }
+
+    if (mode === 'turns') ensureTurnsLoaded();
+
+    const overlay = el('div', {
+      position: 'fixed',
+      inset: '0',
+      zIndex: '2147483646',
+      background: 'rgba(0,0,0,0.74)',
+      backdropFilter: 'blur(4px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '20px',
+    }, { id: MODAL_ID });
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+
+    const dialog = el('div', {
+      width: 'min(1040px, 96vw)',
+      height: 'min(88vh, 840px)',
+      background: '#18191c',
+      color: '#e5e7eb',
+      borderRadius: '16px',
+      border: '1px solid #2e3036',
+      display: 'flex',
+      overflow: 'hidden',
+      boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
+    });
+
+    const sidebar = el('div', {
+      width: '310px',
+      flexShrink: '0',
+      borderRight: '1px solid #2a2c32',
+      padding: '18px 20px',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '14px',
+      overflowY: 'auto',
+      boxSizing: 'border-box',
+    });
+
+    const previewWrap = el('div', {
+      flex: '1',
+      background: '#0d0e10',
+      overflow: 'auto',
+      display: 'flex',
+      justifyContent: 'center',
+      alignItems: 'flex-start',
+      padding: '28px',
+      boxSizing: 'border-box',
+    });
+
+    let currentCardEl = null;
+    let rafId = null;
+
+    function refreshPreviewImmediate() {
+      savePrefsDebounced(prefs);
+      previewWrap.textContent = '';
+
+      if (mode === 'turns') {
+        ensureTurnsLoaded();
+        if (selectedIndices.size === 0) {
+          previewWrap.appendChild(
+            el('div', { color: '#8b8e95', marginTop: '40px', fontSize: '14px' }, { text: '請在左側至少勾選一輪對話' })
+          );
+          currentCardEl = null;
+          return;
+        }
+      }
+
+      currentCardEl = buildShareCard({ mode, selectionData, turns: turns || [], selectedIndices, prefs });
+      currentCardEl.style.borderRadius = '14px';
+      currentCardEl.style.boxShadow = '0 14px 44px rgba(0,0,0,0.5)';
+      currentCardEl.style.flexShrink = '0';
+      previewWrap.appendChild(currentCardEl);
+    }
+
+    function refreshPreviewScheduled() {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        refreshPreviewImmediate();
+      });
+    }
+
+    sidebar.appendChild(
+      el('div', { display: 'flex', justifyContent: 'space-between', alignItems: 'center' }, {}, [
+        el('div', { fontSize: '16px', fontWeight: '700', color: '#ffffff' }, { text: '分享圖片設定' }),
+        el('button', {
+          background: 'transparent',
+          border: 'none',
+          color: '#9ca3af',
+          fontSize: '20px',
+          cursor: 'pointer',
+          padding: '0 6px',
+        }, { text: '×', onClick: () => overlay.remove() }),
+      ])
+    );
+
+    const modeSpecificBox = el('div', { display: 'flex', flexDirection: 'column', gap: '10px' });
+
+    function renderModeSpecificControls() {
+      modeSpecificBox.textContent = '';
+      if (mode === 'selection') {
+        if (!selectionData.hasComplexNodes) {
+          modeSpecificBox.appendChild(
+            makeCheckRow('上下文淡出＋重點高光（金句樣式）', prefs.contextHighlight, (v) => {
+              prefs.contextHighlight = v;
+              refreshPreviewImmediate();
+            })
+          );
+        }
+      } else {
+        const list = ensureTurnsLoaded();
+        const turnListBox = el('div', {
+          maxHeight: '150px',
+          overflowY: 'auto',
+          border: '1px solid #2a2c32',
+          borderRadius: '10px',
+          padding: '6px',
+          background: '#111215',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '4px',
+        });
+
+        const checkboxes = [];
+        list.forEach((turn, i) => {
+          const cb = el('input', { cursor: 'pointer', marginTop: '2px', accentColor: '#3b82f6' }, { type: 'checkbox' });
+          cb.checked = selectedIndices.has(turn.index);
+          cb.addEventListener('change', () => {
+            if (cb.checked) selectedIndices.add(turn.index);
+            else selectedIndices.delete(turn.index);
+            refreshPreviewImmediate();
+          });
+          checkboxes.push({ cb, index: turn.index });
+
+          const previewTxt = (turn.userText || '（AI 回覆）').replace(/\s+/g, ' ').slice(0, 28);
+          turnListBox.appendChild(
+            el('label', {
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '8px',
+              fontSize: '12px',
+              color: '#d1d5db',
+              cursor: 'pointer',
+              padding: '4px',
+            }, {}, [cb, el('span', { lineHeight: '1.35' }, { text: `#${i + 1} ${previewTxt}${previewTxt.length >= 28 ? '…' : ''}` })])
+          );
+        });
+
+        const header = el('div', {
+          display: 'flex',
+          justifyContent: 'space-between',
+          fontSize: '12px',
+          color: '#9ca3af',
+        }, {}, [
+          el('span', {}, { text: `選擇對話（共 ${list.length} 輪）` }),
+          el('div', { display: 'flex', gap: '10px' }, {}, [
+            el('button', { fontSize: '11.5px', color: '#8ab4f8', background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
+              text: '全選',
+              onClick: () => {
+                checkboxes.forEach(({ cb, index }) => { cb.checked = true; selectedIndices.add(index); });
+                refreshPreviewImmediate();
+              },
+            }),
+            el('button', { fontSize: '11.5px', color: '#8ab4f8', background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
+              text: '僅最後一輪',
+              onClick: () => {
+                if (!list.length) return;
+                selectedIndices.clear();
+                const last = list[list.length - 1].index;
+                selectedIndices.add(last);
+                checkboxes.forEach(({ cb, index }) => { cb.checked = index === last; });
+                refreshPreviewImmediate();
+              },
+            }),
+          ]),
+        ]);
+
+        modeSpecificBox.appendChild(header);
+        modeSpecificBox.appendChild(turnListBox);
+      }
+    }
+
+    if (selectionData && hasConv) {
+      sidebar.appendChild(
+        makeSegmented(
+          [['selection', '選取文字'], ['turns', '完整對話']],
+          mode,
+          (v) => {
+            mode = v;
+            renderModeSpecificControls();
+            refreshPreviewImmediate();
+          }
+        )
+      );
+    }
+
+    sidebar.appendChild(
+      makeSegmented(
+        [['dark', '深色主題'], ['light', '淺色主題']],
+        prefs.themeKey,
+        (v) => {
+          prefs.themeKey = v;
+          refreshPreviewImmediate();
+        }
+      )
+    );
+
+    sidebar.appendChild(
+      makeSlider('卡片寬度', 320, 720, 10, prefs.cardWidth, 'px', (v) => {
+        prefs.cardWidth = v;
+        savePrefsDebounced(prefs);
+        if (currentCardEl) currentCardEl.style.width = `${v}px`;
+      })
+    );
+    sidebar.appendChild(
+      makeSlider('文字大小', 12, 24, 1, prefs.fontSize, 'px', (v) => {
+        prefs.fontSize = v;
+        refreshPreviewScheduled();
+      })
+    );
+
+    const fontInput = el('input', {
+      width: '100%',
+      boxSizing: 'border-box',
+      padding: '7px 10px',
+      borderRadius: '8px',
+      border: '1px solid #2a2c32',
+      background: '#111215',
+      color: '#e5e7eb',
+      fontSize: '12.5px',
+      outline: 'none',
+    }, {
+      type: 'text',
+      value: prefs.customFont || '',
+      placeholder: '留空使用瀏覽器預設字型',
+    });
+    fontInput.addEventListener('input', () => {
+      prefs.customFont = fontInput.value;
+      savePrefsDebounced(prefs);
+      if (currentCardEl) currentCardEl.style.fontFamily = fontInput.value.trim() || 'initial';
+    });
+    sidebar.appendChild(
+      el('div', { display: 'flex', flexDirection: 'column', gap: '5px' }, {}, [
+        el('div', { fontSize: '12.5px', color: '#9ca3af' }, { text: '字型（選填）' }),
+        fontInput,
+      ])
+    );
+
+    const metaOptionsBox = el('div', {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '7px',
+      paddingLeft: '2px',
+    });
+
+    function syncMetaOptionsVisibility() {
+      metaOptionsBox.style.display = prefs.metaPosition === 'none' ? 'none' : 'flex';
+    }
+
+    sidebar.appendChild(
+      el('div', { display: 'flex', flexDirection: 'column', gap: '8px' }, {}, [
+        el('div', { fontSize: '12.5px', color: '#9ca3af' }, { text: 'Logo 與時間資訊位置' }),
+        makeSegmented(
+          [['top', '放在上方'], ['bottom', '放在下方'], ['none', '不顯示']],
+          prefs.metaPosition,
+          (v) => {
+            prefs.metaPosition = v;
+            syncMetaOptionsVisibility();
+            refreshPreviewImmediate();
+          }
+        ),
+        metaOptionsBox,
+      ])
+    );
+
+    const qrUrlRow = makeCheckRow('QR Code 連到目前對話網址', prefs.useCurrentUrl, (v) => {
+      prefs.useCurrentUrl = v;
+      refreshPreviewImmediate();
+    });
+    qrUrlRow.style.paddingLeft = '18px';
+    qrUrlRow.style.display = prefs.showQr ? 'flex' : 'none';
+
+    metaOptionsBox.appendChild(
+      makeCheckRow('顯示 Gemini Logo', prefs.showLogo, (v) => { prefs.showLogo = v; refreshPreviewImmediate(); })
+    );
+    metaOptionsBox.appendChild(
+      makeCheckRow('顯示日期與 AI 聲明', prefs.showDateInfo, (v) => { prefs.showDateInfo = v; refreshPreviewImmediate(); })
+    );
+    metaOptionsBox.appendChild(
+      makeCheckRow('顯示 QR Code', prefs.showQr, (v) => {
+        prefs.showQr = v;
+        qrUrlRow.style.display = v ? 'flex' : 'none';
+        refreshPreviewImmediate();
+      })
+    );
+    metaOptionsBox.appendChild(qrUrlRow);
+    syncMetaOptionsVisibility();
+
+    sidebar.appendChild(modeSpecificBox);
+    renderModeSpecificControls();
+
+    async function handleExport(action) {
+      if (!currentCardEl) return;
+      const btn = action === 'download' ? downloadBtn : copyBtn;
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '生成中…';
+      try {
+        const blob = await renderCardToPngBlob(currentCardEl, 2);
+        if (action === 'download') {
+          const url = URL.createObjectURL(blob);
+          const a = el('a', {}, {
+            href: url,
+            download: `Gemini_${mode === 'selection' ? '摘錄' : '對話'}_${formatDateISO()}.png`,
+          });
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast('已下載 PNG 圖片');
+        } else {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          showToast('已複製圖片到剪貼簿');
+        }
+      } catch (err) {
+        console.error('[Gemini 分享圖片]', err);
+        showToast('生成失敗，請稍後再試', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+
+    const downloadBtn = el('button', {
+      width: '100%',
+      padding: '10px 0',
+      borderRadius: '10px',
+      border: 'none',
+      background: '#3b82f6',
+      color: '#ffffff',
+      fontSize: '14px',
+      fontWeight: '600',
+      cursor: 'pointer',
+    }, { text: '下載 PNG 圖片', onClick: () => handleExport('download') });
+
+    const copyBtn = el('button', {
+      width: '100%',
+      padding: '10px 0',
+      borderRadius: '10px',
+      border: '1px solid #3b3e47',
+      background: '#24262c',
+      color: '#f3f4f6',
+      fontSize: '14px',
+      fontWeight: '600',
+      cursor: 'pointer',
+    }, { text: '複製圖片到剪貼簿', onClick: () => handleExport('copy') });
+
+    sidebar.appendChild(
+      el('div', { marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '6px' }, {}, [
+        downloadBtn,
+        copyBtn,
+      ])
+    );
+
+    dialog.appendChild(sidebar);
+    dialog.appendChild(previewWrap);
+    overlay.appendChild(dialog);
+    document.body.appendChild(overlay);
+
+    refreshPreviewImmediate();
+  }
+
+  // ===== 偵測原生按鈕實際繪製的背景色（含 ::before） =====
+  function pickVisibleBg(elements) {
+    for (const node of elements) {
+      if (!node) continue;
+      for (const pseudo of [null, '::before']) {
+        const bg = window.getComputedStyle(node, pseudo).backgroundColor;
+        if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') {
+          return bg;
+        }
+      }
+    }
+    return '#1e1f20';
+  }
+
+  // ===== 無縫合併進 Gemini 原生 <highlight-to-ask-menu> =====
+  function injectIntoNativeHighlightMenu(menuEl) {
+    if (!menuEl || menuEl.hasAttribute(MERGED_MENU_ATTR)) return;
+    ensureMergedMenuStyle();
+
+    // 等一幀讓 Angular Material 完成樣式套用，再讀取精準的原生底色與高度
+    requestAnimationFrame(() => {
+      if (!menuEl.isConnected || menuEl.hasAttribute(MERGED_MENU_ATTR)) return;
+
+      const gemBtn = menuEl.querySelector('gem-button');
+      const nativeBtn = menuEl.querySelector('button');
+      const cs = nativeBtn ? window.getComputedStyle(nativeBtn) : null;
+
+      const bg = pickVisibleBg([nativeBtn, gemBtn, menuEl]);
+      const fg = cs ? cs.color : '#e3e3e3';
+      const height = cs && parseFloat(cs.height) > 20 ? cs.height : '40px';
+      const fontFamily = cs ? cs.fontFamily : 'inherit';
+      const fontSize = cs ? cs.fontSize : '14px';
+      const boxShadow =
+        (cs && cs.boxShadow !== 'none' && cs.boxShadow) ||
+        (gemBtn && window.getComputedStyle(gemBtn).boxShadow !== 'none' && window.getComputedStyle(gemBtn).boxShadow) ||
+        '0 2px 10px rgba(0,0,0,0.35)';
+      const border = cs && cs.borderWidth !== '0px' ? cs.border : 'none';
+
+      // 套用原生膠囊樣式到外層 <highlight-to-ask-menu>
+      Object.assign(menuEl.style, {
+        display: 'inline-flex',
+        alignItems: 'center',
+        height,
+        borderRadius: '999px',
+        backgroundColor: bg,
+        boxShadow,
+        border,
+        overflow: 'hidden',
+      });
+
+      if (gemBtn) {
+        gemBtn.style.display = 'inline-flex';
+        gemBtn.style.alignItems = 'center';
+        gemBtn.style.height = '100%';
+      }
+
+      // 標記後由 scoped CSS 清除內層重複底色、陰影與圓角
+      menuEl.setAttribute(MERGED_MENU_ATTR, '1');
+
+      const divider = el('span', {
+        width: '1px',
+        height: '18px',
+        backgroundColor: 'rgba(128, 128, 128, 0.28)',
+        flexShrink: '0',
+      });
+
+      const shareBtn = el('button', {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '6px',
+        height: '100%',
+        padding: '0 16px 0 13px',
+        borderRadius: '0',
+        border: 'none',
+        backgroundColor: 'transparent',
+        color: fg,
+        fontSize,
+        fontWeight: '500',
+        fontFamily,
+        cursor: 'pointer',
+        whiteSpace: 'nowrap',
+        transition: 'background-color 0.15s',
+      }, {
+        type: 'button',
+        [NATIVE_BTN_ATTR]: '1',
+        'aria-label': '將選取文字生成分享圖片',
+      }, [
+        createShareIconSvg(16),
+        el('span', {}, { text: '分享圖片' }),
+      ]);
+
+      shareBtn.addEventListener('mouseenter', () => {
+        shareBtn.style.backgroundColor = 'rgba(128, 128, 128, 0.14)';
+      });
+      shareBtn.addEventListener('mouseleave', () => {
+        shareBtn.style.backgroundColor = 'transparent';
+      });
+
+      shareBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const selData = captureCurrentSelection();
+        if (selData) openShareModal(selData);
+      });
+
+      menuEl.appendChild(divider);
+      menuEl.appendChild(shareBtn);
+      hideSelectionPopover();
+    });
+  }
+
+  // ===== 備援浮動按鈕（僅在無原生選單的區域反白時顯示） =====
+  let pendingSelectionData = null;
+  let fallbackTimer = null;
+
+  function hideSelectionPopover() {
+    clearTimeout(fallbackTimer);
+    document.getElementById(SEL_BTN_ID)?.remove();
+    pendingSelectionData = null;
+  }
+
+  function showSelectionPopover(rect, selData) {
+    hideSelectionPopover();
+    pendingSelectionData = selData;
+
+    const top = Math.max(12, rect.top - 44);
+    const left = Math.min(window.innerWidth - 150, Math.max(12, rect.left + rect.width / 2 - 64));
+
+    const pop = el('button', {
+      position: 'fixed',
+      top: `${top}px`,
+      left: `${left}px`,
+      zIndex: '2147483645',
+      padding: '7px 13px',
+      borderRadius: '999px',
+      border: '1px solid rgba(255,255,255,0.16)',
+      background: '#1e1f20',
+      color: '#e3e3e3',
+      fontSize: '12.5px',
+      fontWeight: '600',
+      boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      cursor: 'pointer',
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: '6px',
+    }, { id: SEL_BTN_ID }, [
+      createShareIconSvg(14),
+      el('span', {}, { text: '分享圖片' }),
+    ]);
+
+    pop.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const captured = pendingSelectionData;
+      openShareModal(captured);
+    });
+
+    document.body.appendChild(pop);
+  }
+
+  document.addEventListener('mouseup', (e) => {
+    if (e.target?.closest?.(`#${SEL_BTN_ID}, #${MODAL_ID}, #${BTN_ID}, highlight-to-ask-menu`)) return;
+
+    clearTimeout(fallbackTimer);
+    fallbackTimer = setTimeout(() => {
+      const nativeMenu = document.querySelector('highlight-to-ask-menu');
+      if (nativeMenu) {
+        injectIntoNativeHighlightMenu(nativeMenu);
+        return;
+      }
+
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+        hideSelectionPopover();
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        hideSelectionPopover();
+        return;
+      }
+      const selData = captureCurrentSelection();
+      if (selData) showSelectionPopover(rect, selData);
+    }, 160);
+  });
+
+  document.addEventListener('mousedown', (e) => {
+    if (!e.target?.closest?.(`#${SEL_BTN_ID}, [${NATIVE_BTN_ATTR}]`)) {
+      hideSelectionPopover();
+    }
+  });
+
+  // ===== 右下角懸浮按鈕 =====
+  function ensureFab() {
+    if (document.getElementById(BTN_ID)) return;
+    const btn = el('button', {
+      position: 'fixed',
+      right: '24px',
+      bottom: '24px',
+      zIndex: '2147483640',
+      padding: '10px 16px',
+      borderRadius: '999px',
+      border: '1px solid rgba(255,255,255,0.14)',
+      background: '#1e1f20',
+      color: '#e3e3e3',
+      fontSize: '13.5px',
+      fontWeight: '600',
+      cursor: 'pointer',
+      boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
+      transition: 'transform 0.15s, background 0.15s',
+    }, {
+      id: BTN_ID,
+      text: '分享長圖',
+    });
+
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      openShareModal(captureCurrentSelection());
+    });
+    btn.addEventListener('mouseenter', () => {
+      btn.style.background = '#2a2b2e';
+      btn.style.transform = 'translateY(-1px)';
+    });
+    btn.addEventListener('mouseleave', () => {
+      btn.style.background = '#1e1f20';
+      btn.style.transform = 'translateY(0)';
+    });
+
+    document.body.appendChild(btn);
+  }
+
+  // ===== 精準監聽 .cdk-overlay-container（串流與長對話零效能負擔） =====
+  let overlayObserver = null;
+  let observedOverlayEl = null;
+
+  function attachOverlayObserver() {
+    const container = document.querySelector('.cdk-overlay-container');
+    if (!container || container === observedOverlayEl) return;
+
+    overlayObserver?.disconnect();
+    observedOverlayEl = container;
+
+    const existing = container.querySelector('highlight-to-ask-menu');
+    if (existing) injectIntoNativeHighlightMenu(existing);
+
+    overlayObserver = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE) continue;
+          if (node.tagName === 'HIGHLIGHT-TO-ASK-MENU') {
+            injectIntoNativeHighlightMenu(node);
+          } else if (node.querySelector) {
+            const menu = node.querySelector('highlight-to-ask-menu');
+            if (menu) injectIntoNativeHighlightMenu(menu);
+          }
+        }
+      }
+    });
+    overlayObserver.observe(container, { childList: true, subtree: true });
+  }
+
+  ensureFab();
+  attachOverlayObserver();
+
+  const bodyObserver = new MutationObserver(() => {
+    ensureFab();
+    attachOverlayObserver();
+  });
+  bodyObserver.observe(document.body, { childList: true, subtree: false });
+})();
