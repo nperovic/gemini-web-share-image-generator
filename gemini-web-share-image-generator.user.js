@@ -1,15 +1,22 @@
 // ==UserScript==
-// @name         Gemini 網頁版對話與選取文字分享圖生成
-// @namespace    https://gemini.google.com/
-// @version      2.4.1
-// @description  與 Gemini 原生「問問 Gemini」無縫合併為單一膠囊選單，反白文字即可生成金句分享卡，也支援整段對話長圖；零串流卡頓最佳化，預設使用瀏覽器字型並支援自訂字型、寬度、字級與單一資訊欄位置
-// @author       Nikola
-// @match        https://gemini.google.com/*
-// @require      https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js
-// @grant        GM_xmlhttpRequest
-// @icon         https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg
-// @connect      *
-// @run-at       document-idle
+// @name              Google Gemini Web Share Image Generator (Quote Cards & Long Screenshots)
+// @name:zh-TW        Google Gemini 網頁版對話與選取文字分享圖工具
+// @name:zh-CN        Google Gemini 网页版对话与划词分享图生成
+// @name:en           Google Gemini Web Share Image Generator (Quote Cards & Long Screenshots)
+// @namespace         https://gemini.google.com/
+// @version           2.5.3
+// @description       Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
+// @description:zh-TW 與 Gemini 原生「問問 Gemini」無縫合併為單一膠囊選單，反白文字即可建立摘錄分享卡，也支援整段對話長圖；長對話與串流順暢不延遲，預設使用瀏覽器字型並支援自訂字型、寬度、字級與單一資訊欄位置
+// @description:zh-CN 与 Gemini 原生「问问 Gemini」无缝合并为单一胶囊菜单，划词即可生成金句分享卡，也支持整段对话长图；零流式卡顿优化，默认使用浏览器字体并支持自定义字体、宽度、字号与单一信息栏位置
+// @description:en    Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
+// @author            Nikola
+// @license           MIT
+// @match             https://gemini.google.com/*
+// @require           https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js
+// @grant             GM_xmlhttpRequest
+// @icon              https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg
+// @connect           *
+// @run-at            document-idle
 // ==/UserScript==
 
 (function () {
@@ -23,6 +30,143 @@
   const MODAL_ID = 'gemini-share-img-modal';
   const STORAGE_KEY = 'gemini_share_card_prefs_v2';
   const GEMINI_LOGO_URL = 'https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg';
+
+  // ===== 多語系字典（自動依頁面／瀏覽器語系切換） =====
+  const I18N = {
+    'zh-TW': {
+      fabLabel: '分享長圖',
+      shareImg: '分享圖片',
+      shareImgAria: '將選取文字建立為分享圖片',
+      modalTitle: '分享圖片設定',
+      modeSelection: '選取文字',
+      modeTurns: '完整對話',
+      themeDark: '深色主題',
+      themeLight: '淺色主題',
+      cardWidth: '卡片寬度',
+      fontSize: '文字大小',
+      fontLabel: '字型（選填）',
+      fontPlaceholder: '留空使用瀏覽器預設字型',
+      metaPosLabel: 'Logo 與時間資訊位置',
+      posTop: '放在上方',
+      posBottom: '放在下方',
+      posNone: '不顯示',
+      showLogo: '顯示 Gemini Logo',
+      showDateInfo: '顯示日期與 AI 聲明',
+      showQr: '顯示 QR Code',
+      qrCurrentUrl: 'QR Code 連到目前對話網址',
+      contextHighlight: '前後文淡出＋重點突顯（摘錄樣式）',
+      selectTurns: (n) => `選擇對話（共 ${n} 段）`,
+      selectAll: '全選',
+      selectLast: '僅最後一段',
+      aiReplyFallback: '（AI 回覆）',
+      emptySelectionHint: '請在左側至少勾選一段對話',
+      noContentToast: '目前頁面找不到可分享的對話或選取文字',
+      downloadBtn: '下載 PNG 圖片',
+      copyBtn: '複製圖片到剪貼簿',
+      generating: '處理中…',
+      downloadedToast: '已下載 PNG 圖片',
+      copiedToast: '已複製圖片到剪貼簿',
+      failedToast: '圖片產生失敗，請稍後再試',
+      datePrefixSelection: '摘錄於',
+      datePrefixTurns: '建立於',
+      aiDisclaimer: '回答由 AI 產生，僅供參考',
+      filePrefixSelection: '摘錄',
+      filePrefixTurns: '對話',
+    },
+    'zh-CN': {
+      fabLabel: '分享长图',
+      shareImg: '分享图片',
+      shareImgAria: '将选中文字生成分享图片',
+      modalTitle: '分享图片设置',
+      modeSelection: '划词摘录',
+      modeTurns: '完整对话',
+      themeDark: '深色主题',
+      themeLight: '浅色主题',
+      cardWidth: '卡片宽度',
+      fontSize: '文字大小',
+      fontLabel: '字体（选填）',
+      fontPlaceholder: '留空使用浏览器默认字体',
+      metaPosLabel: 'Logo 与时间信息位置',
+      posTop: '置于顶部',
+      posBottom: '置于底部',
+      posNone: '不显示',
+      showLogo: '显示 Gemini Logo',
+      showDateInfo: '显示日期与 AI 声明',
+      showQr: '显示二维码',
+      qrCurrentUrl: '二维码链接到当前对话网址',
+      contextHighlight: '上下文淡出＋重点高光（金句样式）',
+      selectTurns: (n) => `选择对话（共 ${n} 轮）`,
+      selectAll: '全选',
+      selectLast: '仅最后一轮',
+      aiReplyFallback: '（AI 回复）',
+      emptySelectionHint: '请在左侧至少勾选一轮对话',
+      noContentToast: '当前页面未找到可分享的对话或选中文字',
+      downloadBtn: '下载 PNG 图片',
+      copyBtn: '复制图片到剪贴板',
+      generating: '生成中…',
+      downloadedToast: '已下载 PNG 图片',
+      copiedToast: '已复制图片到剪贴板',
+      failedToast: '图片生成失败，请稍后重试',
+      datePrefixSelection: '摘录于',
+      datePrefixTurns: '生成于',
+      aiDisclaimer: '回答由 AI 生成，仅供参考',
+      filePrefixSelection: '摘录',
+      filePrefixTurns: '对话',
+    },
+    en: {
+      fabLabel: 'Share Long Image',
+      shareImg: 'Share Image',
+      shareImgAria: 'Create shareable image from selected text',
+      modalTitle: 'Share Image Settings',
+      modeSelection: 'Selected Text',
+      modeTurns: 'Full Chat',
+      themeDark: 'Dark',
+      themeLight: 'Light',
+      cardWidth: 'Card Width',
+      fontSize: 'Font Size',
+      fontLabel: 'Font (Optional)',
+      fontPlaceholder: 'Leave blank for browser default',
+      metaPosLabel: 'Logo & Timestamp Position',
+      posTop: 'Top',
+      posBottom: 'Bottom',
+      posNone: 'Hide',
+      showLogo: 'Show Gemini Logo',
+      showDateInfo: 'Show Date & AI Disclaimer',
+      showQr: 'Show QR Code',
+      qrCurrentUrl: 'Link QR Code to current chat URL',
+      contextHighlight: 'Faded context & highlighted quote',
+      selectTurns: (n) => `Select Turns (${n} total)`,
+      selectAll: 'All',
+      selectLast: 'Latest',
+      aiReplyFallback: '(AI Reply)',
+      emptySelectionHint: 'Select at least one turn on the left',
+      noContentToast: 'No shareable chat or selected text found',
+      downloadBtn: 'Download PNG',
+      copyBtn: 'Copy Image',
+      generating: 'Exporting…',
+      downloadedToast: 'PNG downloaded',
+      copiedToast: 'Image copied to clipboard',
+      failedToast: 'Export failed, please try again',
+      datePrefixSelection: 'Excerpted on',
+      datePrefixTurns: 'Created on',
+      aiDisclaimer: 'AI-generated response, for reference only',
+      filePrefixSelection: 'Excerpt',
+      filePrefixTurns: 'Chat',
+    },
+  };
+
+  function detectLocale() {
+    const raw = (document.documentElement.lang || navigator.language || 'en').toLowerCase();
+    if (raw.startsWith('zh')) {
+      if (raw.includes('tw') || raw.includes('hk') || raw.includes('mo') || raw.includes('hant')) {
+        return 'zh-TW';
+      }
+      return 'zh-CN';
+    }
+    return 'en';
+  }
+
+  const T = I18N[detectLocale()] || I18N.en;
 
   const DEFAULT_PREFS = {
     themeKey: 'dark',
@@ -192,7 +336,7 @@
     document.head.appendChild(style);
   }
 
-  // ===== 擷取選取文字與上下文（零 reflow） =====
+  // ===== 擷取選取文字與前後文（零 reflow） =====
   function captureCurrentSelection() {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
@@ -646,13 +790,13 @@
     }
 
     if (prefs.showDateInfo) {
-      const prefix = mode === 'selection' ? '摘錄於' : '生成於';
+      const prefix = mode === 'selection' ? T.datePrefixSelection : T.datePrefixTurns;
       leftCol.appendChild(
         el('div', {
           fontSize: '11.5px',
           lineHeight: '1.5',
           color: theme.muted,
-        }, { text: `${prefix} ${formatDateISO()} · 回答由 AI 生成，僅供參考` })
+        }, { text: `${prefix} ${formatDateISO()} · ${T.aiDisclaimer}` })
       );
     }
 
@@ -1004,7 +1148,7 @@
     const hasConv = hasAnyConversation();
 
     if (!selectionData && !hasConv) {
-      showToast('目前頁面找不到可分享的對話或選取文字', true);
+      showToast(T.noContentToast, true);
       return;
     }
 
@@ -1088,7 +1232,7 @@
         ensureTurnsLoaded();
         if (selectedIndices.size === 0) {
           previewWrap.appendChild(
-            el('div', { color: '#8b8e95', marginTop: '40px', fontSize: '14px' }, { text: '請在左側至少勾選一輪對話' })
+            el('div', { color: '#8b8e95', marginTop: '40px', fontSize: '14px' }, { text: T.emptySelectionHint })
           );
           currentCardEl = null;
           return;
@@ -1112,7 +1256,7 @@
 
     sidebar.appendChild(
       el('div', { display: 'flex', justifyContent: 'space-between', alignItems: 'center' }, {}, [
-        el('div', { fontSize: '16px', fontWeight: '700', color: '#ffffff' }, { text: '分享圖片設定' }),
+        el('div', { fontSize: '16px', fontWeight: '700', color: '#ffffff' }, { text: T.modalTitle }),
         el('button', {
           background: 'transparent',
           border: 'none',
@@ -1131,7 +1275,7 @@
       if (mode === 'selection') {
         if (!selectionData.hasComplexNodes) {
           modeSpecificBox.appendChild(
-            makeCheckRow('上下文淡出＋重點高光（金句樣式）', prefs.contextHighlight, (v) => {
+            makeCheckRow(T.contextHighlight, prefs.contextHighlight, (v) => {
               prefs.contextHighlight = v;
               refreshPreviewImmediate();
             })
@@ -1162,7 +1306,7 @@
           });
           checkboxes.push({ cb, index: turn.index });
 
-          const previewTxt = (turn.userText || '（AI 回覆）').replace(/\s+/g, ' ').slice(0, 28);
+          const previewTxt = (turn.userText || T.aiReplyFallback).replace(/\s+/g, ' ').slice(0, 28);
           turnListBox.appendChild(
             el('label', {
               display: 'flex',
@@ -1182,17 +1326,17 @@
           fontSize: '12px',
           color: '#9ca3af',
         }, {}, [
-          el('span', {}, { text: `選擇對話（共 ${list.length} 輪）` }),
+          el('span', {}, { text: T.selectTurns(list.length) }),
           el('div', { display: 'flex', gap: '10px' }, {}, [
             el('button', { fontSize: '11.5px', color: '#8ab4f8', background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
-              text: '全選',
+              text: T.selectAll,
               onClick: () => {
                 checkboxes.forEach(({ cb, index }) => { cb.checked = true; selectedIndices.add(index); });
                 refreshPreviewImmediate();
               },
             }),
             el('button', { fontSize: '11.5px', color: '#8ab4f8', background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
-              text: '僅最後一輪',
+              text: T.selectLast,
               onClick: () => {
                 if (!list.length) return;
                 selectedIndices.clear();
@@ -1213,7 +1357,7 @@
     if (selectionData && hasConv) {
       sidebar.appendChild(
         makeSegmented(
-          [['selection', '選取文字'], ['turns', '完整對話']],
+          [['selection', T.modeSelection], ['turns', T.modeTurns]],
           mode,
           (v) => {
             mode = v;
@@ -1226,7 +1370,7 @@
 
     sidebar.appendChild(
       makeSegmented(
-        [['dark', '深色主題'], ['light', '淺色主題']],
+        [['dark', T.themeDark], ['light', T.themeLight]],
         prefs.themeKey,
         (v) => {
           prefs.themeKey = v;
@@ -1236,14 +1380,14 @@
     );
 
     sidebar.appendChild(
-      makeSlider('卡片寬度', 320, 720, 10, prefs.cardWidth, 'px', (v) => {
+      makeSlider(T.cardWidth, 320, 720, 10, prefs.cardWidth, 'px', (v) => {
         prefs.cardWidth = v;
         savePrefsDebounced(prefs);
         if (currentCardEl) currentCardEl.style.width = `${v}px`;
       })
     );
     sidebar.appendChild(
-      makeSlider('文字大小', 12, 24, 1, prefs.fontSize, 'px', (v) => {
+      makeSlider(T.fontSize, 12, 24, 1, prefs.fontSize, 'px', (v) => {
         prefs.fontSize = v;
         refreshPreviewScheduled();
       })
@@ -1262,7 +1406,7 @@
     }, {
       type: 'text',
       value: prefs.customFont || '',
-      placeholder: '留空使用瀏覽器預設字型',
+      placeholder: T.fontPlaceholder,
     });
     fontInput.addEventListener('input', () => {
       prefs.customFont = fontInput.value;
@@ -1271,7 +1415,7 @@
     });
     sidebar.appendChild(
       el('div', { display: 'flex', flexDirection: 'column', gap: '5px' }, {}, [
-        el('div', { fontSize: '12.5px', color: '#9ca3af' }, { text: '字型（選填）' }),
+        el('div', { fontSize: '12.5px', color: '#9ca3af' }, { text: T.fontLabel }),
         fontInput,
       ])
     );
@@ -1289,9 +1433,9 @@
 
     sidebar.appendChild(
       el('div', { display: 'flex', flexDirection: 'column', gap: '8px' }, {}, [
-        el('div', { fontSize: '12.5px', color: '#9ca3af' }, { text: 'Logo 與時間資訊位置' }),
+        el('div', { fontSize: '12.5px', color: '#9ca3af' }, { text: T.metaPosLabel }),
         makeSegmented(
-          [['top', '放在上方'], ['bottom', '放在下方'], ['none', '不顯示']],
+          [['top', T.posTop], ['bottom', T.posBottom], ['none', T.posNone]],
           prefs.metaPosition,
           (v) => {
             prefs.metaPosition = v;
@@ -1303,7 +1447,7 @@
       ])
     );
 
-    const qrUrlRow = makeCheckRow('QR Code 連到目前對話網址', prefs.useCurrentUrl, (v) => {
+    const qrUrlRow = makeCheckRow(T.qrCurrentUrl, prefs.useCurrentUrl, (v) => {
       prefs.useCurrentUrl = v;
       refreshPreviewImmediate();
     });
@@ -1311,13 +1455,13 @@
     qrUrlRow.style.display = prefs.showQr ? 'flex' : 'none';
 
     metaOptionsBox.appendChild(
-      makeCheckRow('顯示 Gemini Logo', prefs.showLogo, (v) => { prefs.showLogo = v; refreshPreviewImmediate(); })
+      makeCheckRow(T.showLogo, prefs.showLogo, (v) => { prefs.showLogo = v; refreshPreviewImmediate(); })
     );
     metaOptionsBox.appendChild(
-      makeCheckRow('顯示日期與 AI 聲明', prefs.showDateInfo, (v) => { prefs.showDateInfo = v; refreshPreviewImmediate(); })
+      makeCheckRow(T.showDateInfo, prefs.showDateInfo, (v) => { prefs.showDateInfo = v; refreshPreviewImmediate(); })
     );
     metaOptionsBox.appendChild(
-      makeCheckRow('顯示 QR Code', prefs.showQr, (v) => {
+      makeCheckRow(T.showQr, prefs.showQr, (v) => {
         prefs.showQr = v;
         qrUrlRow.style.display = v ? 'flex' : 'none';
         refreshPreviewImmediate();
@@ -1334,27 +1478,28 @@
       const btn = action === 'download' ? downloadBtn : copyBtn;
       const orig = btn.textContent;
       btn.disabled = true;
-      btn.textContent = '生成中…';
+      btn.textContent = T.generating;
       try {
         const blob = await renderCardToPngBlob(currentCardEl, 2);
         if (action === 'download') {
           const url = URL.createObjectURL(blob);
+          const prefix = mode === 'selection' ? T.filePrefixSelection : T.filePrefixTurns;
           const a = el('a', {}, {
             href: url,
-            download: `Gemini_${mode === 'selection' ? '摘錄' : '對話'}_${formatDateISO()}.png`,
+            download: `Gemini_${prefix}_${formatDateISO()}.png`,
           });
           document.body.appendChild(a);
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
-          showToast('已下載 PNG 圖片');
+          showToast(T.downloadedToast);
         } else {
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          showToast('已複製圖片到剪貼簿');
+          showToast(T.copiedToast);
         }
       } catch (err) {
-        console.error('[Gemini 分享圖片]', err);
-        showToast('生成失敗，請稍後再試', true);
+        console.error('[Gemini Share Image]', err);
+        showToast(T.failedToast, true);
       } finally {
         btn.disabled = false;
         btn.textContent = orig;
@@ -1371,7 +1516,7 @@
       fontSize: '14px',
       fontWeight: '600',
       cursor: 'pointer',
-    }, { text: '下載 PNG 圖片', onClick: () => handleExport('download') });
+    }, { text: T.downloadBtn, onClick: () => handleExport('download') });
 
     const copyBtn = el('button', {
       width: '100%',
@@ -1383,7 +1528,7 @@
       fontSize: '14px',
       fontWeight: '600',
       cursor: 'pointer',
-    }, { text: '複製圖片到剪貼簿', onClick: () => handleExport('copy') });
+    }, { text: T.copyBtn, onClick: () => handleExport('copy') });
 
     sidebar.appendChild(
       el('div', { marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '6px' }, {}, [
@@ -1419,7 +1564,6 @@
     if (!menuEl || menuEl.hasAttribute(MERGED_MENU_ATTR)) return;
     ensureMergedMenuStyle();
 
-    // 等一幀讓 Angular Material 完成樣式套用，再讀取精準的原生底色與高度
     requestAnimationFrame(() => {
       if (!menuEl.isConnected || menuEl.hasAttribute(MERGED_MENU_ATTR)) return;
 
@@ -1438,7 +1582,6 @@
         '0 2px 10px rgba(0,0,0,0.35)';
       const border = cs && cs.borderWidth !== '0px' ? cs.border : 'none';
 
-      // 套用原生膠囊樣式到外層 <highlight-to-ask-menu>
       Object.assign(menuEl.style, {
         display: 'inline-flex',
         alignItems: 'center',
@@ -1456,7 +1599,6 @@
         gemBtn.style.height = '100%';
       }
 
-      // 標記後由 scoped CSS 清除內層重複底色、陰影與圓角
       menuEl.setAttribute(MERGED_MENU_ATTR, '1');
 
       const divider = el('span', {
@@ -1485,10 +1627,10 @@
       }, {
         type: 'button',
         [NATIVE_BTN_ATTR]: '1',
-        'aria-label': '將選取文字生成分享圖片',
+        'aria-label': T.shareImgAria,
       }, [
         createShareIconSvg(16),
-        el('span', {}, { text: '分享圖片' }),
+        el('span', {}, { text: T.shareImg }),
       ]);
 
       shareBtn.addEventListener('mouseenter', () => {
@@ -1547,7 +1689,7 @@
       gap: '6px',
     }, { id: SEL_BTN_ID }, [
       createShareIconSvg(14),
-      el('span', {}, { text: '分享圖片' }),
+      el('span', {}, { text: T.shareImg }),
     ]);
 
     pop.addEventListener('mousedown', (e) => {
@@ -1613,7 +1755,7 @@
       transition: 'transform 0.15s, background 0.15s',
     }, {
       id: BTN_ID,
-      text: '分享長圖',
+      text: T.fabLabel,
     });
 
     btn.addEventListener('mousedown', (e) => {

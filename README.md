@@ -31,10 +31,10 @@ Pick exact conversation turns to export while keeping headings, blockquotes, rou
 
 ## 📖 Quick Start
 
-1. **Quote Card**: Highlight any text on `gemini.google.com` → click **Share Image (分享圖片)** in the pill menu.
-2. **Full Chat**: Click **Share Long Image (分享長圖)** at the bottom-right corner → check the turns you want.
-3. Adjust layout settings on the left with live preview, then **Download PNG** or **Copy to Clipboard**.
+1. **Quote Card**: Highlight any text on `gemini.google.com` → click **Share Image** in the pill menu.
+2. **Full Chat**: Click **Share Long Image** at the bottom-right corner → check the turns you want.
+3. Adjust layout settings on the left with live preview, then click **Download PNG** or **Copy Image**.
 
 ## 🔒 Permission Note
 
-`GM_xmlhttpRequest` is used strictly during PNG export to convert the Gemini logo and reply images into DataURLs (bypassing browser CORS restrictions on canvas export).
+`GM_xmlhttpRequest` is used strictly during PNG export to convert the Gemini logo and reply images into data URLs (bypassing browser CORS restrictions on canvas export). If prompted on first export, click **Always allow**.
