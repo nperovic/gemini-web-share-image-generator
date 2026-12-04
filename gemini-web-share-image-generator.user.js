@@ -4,7 +4,7 @@
 // @name:zh-CN        Google Gemini 网页版对话与划词分享图生成
 // @name:en           Google Gemini Web Share Image Generator (Quote Cards & Long Screenshots)
 // @namespace         https://gemini.google.com/
-// @version           2.7.0
+// @version           2.7.1
 // @description       Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Preserves native code font, customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
 // @description:zh-TW 與 Gemini 原生「問問 Gemini」無縫合併為單一膠囊選單，反白文字即可建立摘錄分享卡，也支援整段對話長圖；保留網頁原生等寬程式碼字型，懸浮按鈕支援單圖示切換深淺主題與右鍵選單控制，流暢不延遲
 // @description:zh-CN 与 Gemini 原生「问问 Gemini」无缝合并为单一胶囊菜单，划词即可生成金句分享卡，也支持整段对话长图；保留网页原生等宽代码字体，悬浮按钮支持单图标切换深浅主题与右键菜单控制，流畅零卡顿
@@ -509,6 +509,7 @@
 
     const ancestorCodeBlock = block?.closest?.('code-block, pre, .cm-content, .monaco-editor');
     const ancestorInlineCode = !ancestorCodeBlock ? block?.closest?.('code') : null;
+    const ancestorBold = !ancestorCodeBlock && !ancestorInlineCode ? block?.closest?.('strong, b') : null;
 
     const wrapper = document.createElement('div');
 
@@ -560,6 +561,10 @@
       inlineCodeEl.setAttribute('data-code-font', codeFont);
       inlineCodeEl.textContent = rawSelectionStr;
       wrapper.appendChild(inlineCodeEl);
+    } else if (ancestorBold) {
+      const strongEl = document.createElement('strong');
+      strongEl.appendChild(fragment);
+      wrapper.appendChild(strongEl);
     } else {
       wrapper.appendChild(fragment);
       const codeNodesInWrapper = wrapper.querySelectorAll('code-block, pre, code');
@@ -688,7 +693,7 @@
     function walkInline(node) {
       if (node.nodeType === Node.TEXT_NODE) {
         if (!node.textContent) return null;
-        return el('span', { color: theme.highlight, fontWeight: '600' }, { text: node.textContent });
+        return el('span', { color: theme.highlight }, { text: node.textContent });
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return null;
 
@@ -712,10 +717,18 @@
           borderRadius: '4px',
           background: theme.inlineCodeBg,
           color: theme.highlight,
-          fontWeight: '600',
           fontSize: codeFs,
           fontFamily: codeFont,
         }, { text: node.textContent });
+      }
+
+      if (tag === 'STRONG' || tag === 'B') {
+        const strong = el('strong', { fontWeight: '700', color: theme.strong });
+        Array.from(node.childNodes).forEach((ch) => {
+          const built = walkInline(ch);
+          if (built) strong.appendChild(built);
+        });
+        return strong;
       }
 
       if (tag === 'EM' || tag === 'I') {
