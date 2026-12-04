@@ -4,16 +4,17 @@
 // @name:zh-CN        Google Gemini 网页版对话与划词分享图生成
 // @name:en           Google Gemini Web Share Image Generator (Quote Cards & Long Screenshots)
 // @namespace         https://gemini.google.com/
-// @version           2.5.3
-// @description       Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
-// @description:zh-TW 與 Gemini 原生「問問 Gemini」無縫合併為單一膠囊選單，反白文字即可建立摘錄分享卡，也支援整段對話長圖；長對話與串流順暢不延遲，預設使用瀏覽器字型並支援自訂字型、寬度、字級與單一資訊欄位置
-// @description:zh-CN 与 Gemini 原生「问问 Gemini」无缝合并为单一胶囊菜单，划词即可生成金句分享卡，也支持整段对话长图；零流式卡顿优化，默认使用浏览器字体并支持自定义字体、宽度、字号与单一信息栏位置
-// @description:en    Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
+// @version           2.6.0
+// @description       Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Preserves native code font, customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
+// @description:zh-TW 與 Gemini 原生「問問 Gemini」無縫合併為單一膠囊選單，反白文字即可建立摘錄分享卡，也支援整段對話長圖；保留網頁原生等寬程式碼字型，懸浮按鈕支援單圖示切換深淺主題與右鍵選單控制，流暢不延遲
+// @description:zh-CN 与 Gemini 原生「问问 Gemini」无缝合并为单一胶囊菜单，划词即可生成金句分享卡，也支持整段对话长图；保留网页原生等宽代码字体，悬浮按钮支持单图标切换深浅主题与右键菜单控制，流畅零卡顿
+// @description:en    Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Preserves native code font, customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
 // @author            Nikola
 // @license           MIT
 // @match             https://gemini.google.com/*
-// @require           https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js
 // @grant             GM_xmlhttpRequest
+// @grant             GM_registerMenuCommand
+// @grant             GM_unregisterMenuCommand
 // @icon              https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg
 // @connect           *
 // @run-at            document-idle
@@ -23,6 +24,7 @@
   'use strict';
 
   const BTN_ID = 'gemini-share-img-fab';
+  const HIDE_PROMPT_ID = 'gemini-share-hide-fab-modal';
   const SEL_BTN_ID = 'gemini-share-sel-popover';
   const NATIVE_BTN_ATTR = 'data-gemini-share-injected';
   const MERGED_MENU_ATTR = 'data-gemini-share-merged';
@@ -30,18 +32,33 @@
   const MODAL_ID = 'gemini-share-img-modal';
   const STORAGE_KEY = 'gemini_share_card_prefs_v2';
   const GEMINI_LOGO_URL = 'https://www.gstatic.com/lamda/images/gemini_sparkle_aurora_33f86dc0c0257da337c63.svg';
+  const FALLBACK_MONO_FONT =
+    "'Google Sans Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace";
 
   // ===== 多語系字典（自動依頁面／瀏覽器語系切換） =====
   const I18N = {
     'zh-TW': {
-      fabLabel: '分享長圖',
+      fabAria: '產生分享圖',
+      fabHideAria: '隱藏懸浮按鈕',
+      themeToggleDarkAria: '目前為深色分享圖主題（點擊切換為淺色）',
+      themeToggleLightAria: '目前為淺色分享圖主題（點擊切換為深色）',
+      themeSwitchedDark: '分享圖已切換為深色主題',
+      themeSwitchedLight: '分享圖已切換為淺色主題',
+      hidePromptTitle: '隱藏懸浮按鈕',
+      hidePromptBody:
+        '隱藏後，隨時可在網頁按右鍵開啟 Tampermonkey 選單，點選「產生分享圖」或「顯示懸浮按鈕」讓按鈕再次出現。',
+      hidePromptCancel: '取消',
+      hidePromptConfirm: '確定隱藏',
+      fabHiddenToast: '已隱藏懸浮按鈕（可從右鍵 Tampermonkey 選單重新顯示）',
+      fabShownToast: '已顯示懸浮按鈕',
+      menuCreateShare: '產生分享圖',
+      menuShowFab: '顯示懸浮按鈕',
+      menuHideFab: '隱藏懸浮按鈕',
       shareImg: '分享圖片',
       shareImgAria: '將選取文字建立為分享圖片',
       modalTitle: '分享圖片設定',
       modeSelection: '選取文字',
       modeTurns: '完整對話',
-      themeDark: '深色主題',
-      themeLight: '淺色主題',
       cardWidth: '卡片寬度',
       fontSize: '文字大小',
       fontLabel: '字型（選填）',
@@ -50,10 +67,8 @@
       posTop: '放在上方',
       posBottom: '放在下方',
       posNone: '不顯示',
-      showLogo: '顯示 Gemini Logo',
+      showLogo: '顯示 Google Gemini Logo',
       showDateInfo: '顯示日期與 AI 聲明',
-      showQr: '顯示 QR Code',
-      qrCurrentUrl: 'QR Code 連到目前對話網址',
       contextHighlight: '前後文淡出＋重點突顯（摘錄樣式）',
       selectTurns: (n) => `選擇對話（共 ${n} 段）`,
       selectAll: '全選',
@@ -74,14 +89,27 @@
       filePrefixTurns: '對話',
     },
     'zh-CN': {
-      fabLabel: '分享长图',
+      fabAria: '生成分享图',
+      fabHideAria: '隐藏悬浮按钮',
+      themeToggleDarkAria: '当前为深色分享图主题（点击切换为浅色）',
+      themeToggleLightAria: '当前为浅色分享图主题（点击切换为深色）',
+      themeSwitchedDark: '分享图已切换为深色主题',
+      themeSwitchedLight: '分享图已切换为浅色主题',
+      hidePromptTitle: '隐藏悬浮按钮',
+      hidePromptBody:
+        '隐藏后，随时可在网页按右键打开 Tampermonkey 菜单，点击「生成分享图」或「显示悬浮按钮」让按钮再次出现。',
+      hidePromptCancel: '取消',
+      hidePromptConfirm: '确定隐藏',
+      fabHiddenToast: '已隐藏悬浮按钮（可从右键 Tampermonkey 菜单重新显示）',
+      fabShownToast: '已显示悬浮按钮',
+      menuCreateShare: '生成分享图',
+      menuShowFab: '显示悬浮按钮',
+      menuHideFab: '隐藏悬浮按钮',
       shareImg: '分享图片',
       shareImgAria: '将选中文字生成分享图片',
       modalTitle: '分享图片设置',
       modeSelection: '划词摘录',
       modeTurns: '完整对话',
-      themeDark: '深色主题',
-      themeLight: '浅色主题',
       cardWidth: '卡片宽度',
       fontSize: '文字大小',
       fontLabel: '字体（选填）',
@@ -90,10 +118,8 @@
       posTop: '置于顶部',
       posBottom: '置于底部',
       posNone: '不显示',
-      showLogo: '显示 Gemini Logo',
+      showLogo: '显示 Google Gemini Logo',
       showDateInfo: '显示日期与 AI 声明',
-      showQr: '显示二维码',
-      qrCurrentUrl: '二维码链接到当前对话网址',
       contextHighlight: '上下文淡出＋重点高光（金句样式）',
       selectTurns: (n) => `选择对话（共 ${n} 轮）`,
       selectAll: '全选',
@@ -114,14 +140,27 @@
       filePrefixTurns: '对话',
     },
     en: {
-      fabLabel: 'Share Long Image',
+      fabAria: 'Create Share Image',
+      fabHideAria: 'Hide floating button',
+      themeToggleDarkAria: 'Share theme: Dark (click to switch to Light)',
+      themeToggleLightAria: 'Share theme: Light (click to switch to Dark)',
+      themeSwitchedDark: 'Share image theme: Dark',
+      themeSwitchedLight: 'Share image theme: Light',
+      hidePromptTitle: 'Hide Floating Button',
+      hidePromptBody:
+        'Once hidden, right-click anywhere on the page and open the Tampermonkey menu to select "Create Share Image" or "Show Floating Button" at any time.',
+      hidePromptCancel: 'Cancel',
+      hidePromptConfirm: 'Hide Button',
+      fabHiddenToast: 'Floating button hidden (restore anytime via Tampermonkey right-click menu)',
+      fabShownToast: 'Floating button restored',
+      menuCreateShare: 'Create Share Image',
+      menuShowFab: 'Show Floating Button',
+      menuHideFab: 'Hide Floating Button',
       shareImg: 'Share Image',
       shareImgAria: 'Create shareable image from selected text',
       modalTitle: 'Share Image Settings',
       modeSelection: 'Selected Text',
       modeTurns: 'Full Chat',
-      themeDark: 'Dark',
-      themeLight: 'Light',
       cardWidth: 'Card Width',
       fontSize: 'Font Size',
       fontLabel: 'Font (Optional)',
@@ -130,10 +169,8 @@
       posTop: 'Top',
       posBottom: 'Bottom',
       posNone: 'Hide',
-      showLogo: 'Show Gemini Logo',
+      showLogo: 'Show Google Gemini Logo',
       showDateInfo: 'Show Date & AI Disclaimer',
-      showQr: 'Show QR Code',
-      qrCurrentUrl: 'Link QR Code to current chat URL',
       contextHighlight: 'Faded context & highlighted quote',
       selectTurns: (n) => `Select Turns (${n} total)`,
       selectAll: 'All',
@@ -142,7 +179,7 @@
       emptySelectionHint: 'Select at least one turn on the left',
       noContentToast: 'No shareable chat or selected text found',
       downloadBtn: 'Download PNG',
-      copyBtn: 'Copy Image',
+      copyBtn: 'Copy to Clipboard',
       generating: 'Exporting…',
       downloadedToast: 'PNG downloaded',
       copiedToast: 'Image copied to clipboard',
@@ -173,12 +210,11 @@
     metaPosition: 'bottom', // 'top' | 'bottom' | 'none'
     showLogo: true,
     showDateInfo: true,
-    showQr: false,
-    useCurrentUrl: false,
     cardWidth: 440,
     fontSize: 15,
     customFont: '',
     contextHighlight: true,
+    fabHidden: false,
   };
 
   function loadPrefs() {
@@ -191,13 +227,16 @@
   }
 
   let saveTimer = null;
+  function savePrefsImmediate(prefs) {
+    clearTimeout(saveTimer);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    } catch {}
+  }
+
   function savePrefsDebounced(prefs) {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-      } catch {}
-    }, 300);
+    saveTimer = setTimeout(() => savePrefsImmediate(prefs), 300);
   }
 
   const THEMES = {
@@ -223,8 +262,6 @@
       codeText: '#e2e8f0',
       inlineCodeBg: '#26282e',
       link: '#8ab4f8',
-      qrWrapBg: '#ffffff',
-      qrDark: '#111111',
     },
     light: {
       cardBg: '#ffffff',
@@ -248,8 +285,6 @@
       codeText: '#1e293b',
       inlineCodeBg: '#f1f5f9',
       link: '#1a73e8',
-      qrWrapBg: '#ffffff',
-      qrDark: '#111111',
     },
   };
 
@@ -291,10 +326,13 @@
     return `${y}-${m}-${d}`;
   }
 
+  let activeToast = null;
   function showToast(msg, isError = false) {
+    activeToast?.remove();
+    const hasFab = Boolean(document.getElementById(BTN_ID));
     const toast = el('div', {
       position: 'fixed',
-      bottom: '84px',
+      bottom: hasFab ? '82px' : '28px',
       right: '24px',
       zIndex: '2147483647',
       padding: '10px 16px',
@@ -305,12 +343,76 @@
       boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
       border: '1px solid rgba(255,255,255,0.12)',
       transition: 'opacity 0.25s',
+      pointerEvents: 'none',
     }, { text: msg });
+    activeToast = toast;
     document.body.appendChild(toast);
     setTimeout(() => {
       toast.style.opacity = '0';
-      setTimeout(() => toast.remove(), 260);
-    }, 2200);
+      setTimeout(() => {
+        if (activeToast === toast) activeToast = null;
+        toast.remove();
+      }, 260);
+    }, 2400);
+  }
+
+  // ===== 偵測網頁實際使用的等寬程式碼字型 =====
+  let cachedDetectedCodeFont = '';
+
+  function getPageCodeFontFamily(refEl = null) {
+    if (refEl && refEl.nodeType === Node.ELEMENT_NODE && refEl.isConnected) {
+      const codeTarget =
+        refEl.matches?.('code, pre, .cm-content, .monaco-editor')
+          ? refEl
+          : refEl.closest?.('code, pre, .cm-content, .monaco-editor') ||
+            refEl.querySelector?.('code, pre, .cm-content, .monaco-editor');
+      if (codeTarget) {
+        const ff = window.getComputedStyle(codeTarget).fontFamily;
+        if (ff && ff.trim().toLowerCase() !== 'monospace') {
+          cachedDetectedCodeFont = ff;
+          return ff;
+        }
+      }
+    }
+    if (cachedDetectedCodeFont) return cachedDetectedCodeFont;
+
+    const existing = document.querySelector('code-block code, pre code, message-content code, code, pre');
+    if (existing) {
+      const ff = window.getComputedStyle(existing).fontFamily;
+      if (ff && ff.trim().toLowerCase() !== 'monospace') {
+        cachedDetectedCodeFont = ff;
+        return ff;
+      }
+    }
+
+    try {
+      const probeHost = el('message-content', {
+        position: 'fixed',
+        left: '-9999px',
+        top: '-9999px',
+        visibility: 'hidden',
+        pointerEvents: 'none',
+      });
+      const probeMd = el('div', {}, { className: 'markdown markdown-main-panel' });
+      const probeCb = document.createElement('code-block');
+      const probePre = document.createElement('pre');
+      const probeCode = document.createElement('code');
+      probeCode.className = 'code-container';
+      probeCode.textContent = '0';
+      probePre.appendChild(probeCode);
+      probeCb.appendChild(probePre);
+      probeMd.appendChild(probeCb);
+      probeHost.appendChild(probeMd);
+      document.body.appendChild(probeHost);
+      const ff = window.getComputedStyle(probeCode).fontFamily;
+      probeHost.remove();
+      if (ff && ff.trim().toLowerCase() !== 'monospace' && /mono|code|consolas|menlo|courier/i.test(ff)) {
+        cachedDetectedCodeFont = ff;
+        return ff;
+      }
+    } catch {}
+
+    return FALLBACK_MONO_FONT;
   }
 
   function ensureMergedMenuStyle() {
@@ -336,24 +438,87 @@
     document.head.appendChild(style);
   }
 
-  // ===== 擷取選取文字與前後文（零 reflow） =====
+  // ===== 擷取選取文字、程式碼與前後文（零 reflow） =====
   function captureCurrentSelection() {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
 
-    const text = sel.toString().trim();
+    const rawSelectionStr = sel.toString();
+    const text = rawSelectionStr.trim();
     if (!text) return null;
 
     const range = sel.getRangeAt(0);
     const modal = document.getElementById(MODAL_ID);
     if (modal && modal.contains(range.commonAncestorContainer)) return null;
 
-    const fragment = range.cloneContents();
-    const wrapper = document.createElement('div');
-    wrapper.appendChild(fragment);
-
     let block = range.commonAncestorContainer;
     if (block.nodeType === Node.TEXT_NODE) block = block.parentElement;
+
+    const ancestorCodeBlock = block?.closest?.('code-block, pre, .cm-content, .monaco-editor');
+    const ancestorInlineCode = !ancestorCodeBlock ? block?.closest?.('code') : null;
+
+    const wrapper = document.createElement('div');
+
+    if (ancestorCodeBlock) {
+      const cbRoot = block.closest('code-block') || ancestorCodeBlock;
+      const langEl = cbRoot.querySelector?.('.code-block-decoration span, [class*="language"]');
+      const lang = langEl ? langEl.textContent.trim() : '';
+      const codeFont = getPageCodeFontFamily(block);
+
+      let codeStr = rawSelectionStr;
+      const innerPre = cbRoot.querySelector?.('pre');
+      if (innerPre && range.intersectsNode(innerPre)) {
+        try {
+          const codeRange = range.cloneRange();
+          if (!innerPre.contains(range.startContainer)) {
+            codeRange.setStart(innerPre, 0);
+          }
+          if (!innerPre.contains(range.endContainer)) {
+            codeRange.setEnd(innerPre, innerPre.childNodes.length);
+          }
+          codeStr = codeRange.toString();
+        } catch {}
+      }
+      codeStr = codeStr.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, '');
+
+      const preEl = document.createElement('pre');
+      if (lang) preEl.setAttribute('data-code-lang', lang);
+      preEl.setAttribute('data-code-font', codeFont);
+      const codeNode = document.createElement('code');
+      codeNode.setAttribute('data-code-font', codeFont);
+      codeNode.textContent = codeStr || text;
+      preEl.appendChild(codeNode);
+      wrapper.appendChild(preEl);
+
+      return {
+        text: codeStr || text,
+        wrapper,
+        beforeText: '',
+        afterText: '',
+        hasComplexNodes: true,
+      };
+    }
+
+    const fragment = range.cloneContents();
+    if (ancestorInlineCode) {
+      const codeFont = getPageCodeFontFamily(ancestorInlineCode);
+      const inlineCodeEl = document.createElement('code');
+      inlineCodeEl.setAttribute('data-code-font', codeFont);
+      inlineCodeEl.textContent = rawSelectionStr;
+      wrapper.appendChild(inlineCodeEl);
+    } else {
+      wrapper.appendChild(fragment);
+      const codeNodesInWrapper = wrapper.querySelectorAll('code-block, pre, code');
+      if (codeNodesInWrapper.length > 0) {
+        const detectedFont = getPageCodeFontFamily(block);
+        codeNodesInWrapper.forEach((cNode) => {
+          if (!cNode.hasAttribute('data-code-font')) {
+            cNode.setAttribute('data-code-font', detectedFont);
+          }
+        });
+      }
+    }
+
     const blockContainer =
       block?.closest?.('p, li, blockquote, td, th, .query-text') ||
       block?.closest?.('message-content, user-query') ||
@@ -461,6 +626,71 @@
     );
   }
 
+  // ===== 摘錄高光模式下的行內渲染（保留行內程式碼與網頁原生等寬字型） =====
+  function buildHighlightedSelectionInline(sourceNode, theme, baseFontSize) {
+    const frag = document.createDocumentFragment();
+    const codeFs = `${(baseFontSize * 0.88).toFixed(1)}px`;
+
+    function walkInline(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!node.textContent) return null;
+        return el('span', { color: theme.highlight, fontWeight: '600' }, { text: node.textContent });
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return null;
+
+      const tag = node.tagName.toUpperCase();
+      if (
+        tag === 'SCRIPT' ||
+        tag === 'STYLE' ||
+        tag === 'BUTTON' ||
+        tag === 'MAT-ICON' ||
+        tag === 'SVG' ||
+        node.getAttribute('aria-hidden') === 'true'
+      ) {
+        return null;
+      }
+      if (tag === 'BR') return document.createElement('br');
+
+      if (tag === 'CODE') {
+        const codeFont = node.getAttribute('data-code-font') || getPageCodeFontFamily(node);
+        return el('code', {
+          padding: '1px 5px',
+          borderRadius: '4px',
+          background: theme.inlineCodeBg,
+          color: theme.highlight,
+          fontWeight: '600',
+          fontSize: codeFs,
+          fontFamily: codeFont,
+        }, { text: node.textContent });
+      }
+
+      if (tag === 'EM' || tag === 'I') {
+        const em = el('em', { fontStyle: 'italic' });
+        Array.from(node.childNodes).forEach((ch) => {
+          const built = walkInline(ch);
+          if (built) em.appendChild(built);
+        });
+        return em;
+      }
+
+      const sub = document.createDocumentFragment();
+      Array.from(node.childNodes).forEach((ch) => {
+        const built = walkInline(ch);
+        if (built) sub.appendChild(built);
+      });
+      if ((tag === 'P' || tag === 'DIV' || tag === 'BLOCKQUOTE') && node.nextSibling) {
+        sub.appendChild(document.createTextNode('\n'));
+      }
+      return sub;
+    }
+
+    Array.from(sourceNode.childNodes).forEach((ch) => {
+      const built = walkInline(ch);
+      if (built) frag.appendChild(built);
+    });
+    return frag;
+  }
+
   // ===== 淨化並套用內聯樣式 =====
   function buildCleanContent(sourceNode, theme, baseFontSize) {
     const fs = (ratio) => `${(baseFontSize * ratio).toFixed(1)}px`;
@@ -501,10 +731,15 @@
       }
 
       if (tag === 'CODE-BLOCK' || tag === 'PRE') {
+        const langAttr = node.getAttribute('data-code-lang');
         const langEl = node.querySelector('.code-block-decoration span, [class*="language"]');
-        const lang = langEl ? langEl.textContent.trim() : '';
+        const lang = langAttr != null ? langAttr : (langEl ? langEl.textContent.trim() : '');
         const codeEl = node.querySelector('code') || node;
-        const codeText = codeEl.textContent.replace(/^\n+|\n+$/g, '');
+        const codeFont =
+          node.getAttribute('data-code-font') ||
+          codeEl.getAttribute?.('data-code-font') ||
+          getPageCodeFontFamily(codeEl);
+        const codeText = codeEl.textContent.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, '');
 
         const children = [];
         if (lang) {
@@ -515,7 +750,7 @@
               borderBottom: `1px solid ${theme.tableBorder}`,
               fontSize: fs(0.78),
               color: theme.muted,
-              fontFamily: 'monospace',
+              fontFamily: codeFont,
             }, { text: lang })
           );
         }
@@ -525,11 +760,12 @@
             padding: '12px',
             overflow: 'hidden',
             whiteSpace: 'pre-wrap',
-            wordBreak: 'break-all',
+            overflowWrap: 'anywhere',
+            wordBreak: 'break-word',
             fontSize: fs(0.86),
             lineHeight: '1.55',
             color: theme.codeText,
-            fontFamily: 'monospace',
+            fontFamily: codeFont,
           }, { text: codeText })
         );
 
@@ -561,7 +797,8 @@
               fontWeight: isTh ? '600' : '400',
               color: isTh ? theme.strong : theme.text,
               background: isTh ? theme.tableHeaderBg : 'transparent',
-              borderTop: `1px solid ${theme.tableBorder}`,
+              borderTop: rIdx > 0 ? `1px solid ${theme.tableBorder}` : 'none',
+              borderBottom: isTh ? `1px solid ${theme.tableBorder}` : 'none',
               borderLeft: cIdx > 0 ? `1px solid ${theme.tableBorder}` : 'none',
               verticalAlign: 'top',
             });
@@ -644,12 +881,13 @@
         return em;
       }
       if (tag === 'CODE') {
+        const codeFont = node.getAttribute('data-code-font') || getPageCodeFontFamily(node);
         return el('code', {
           padding: '1px 5px',
           borderRadius: '4px',
           background: theme.inlineCodeBg,
           fontSize: fs(0.88),
-          fontFamily: 'monospace',
+          fontFamily: codeFont,
         }, { text: node.textContent });
       }
       if (tag === 'A') {
@@ -680,7 +918,7 @@
     return root;
   }
 
-  // ===== 官方 Gemini Aurora Logo、分享圖示、引號浮水印與 QR Code =====
+  // ===== SVG 圖示庫（Google Gemini Logo、分享圖示、主題切換、複製、下載、關閉、引號浮水印） =====
   function createGeminiLogoImg(size = 20) {
     return el('img', {
       width: `${size}px`,
@@ -689,7 +927,7 @@
       flexShrink: '0',
     }, {
       src: GEMINI_LOGO_URL,
-      alt: 'Gemini',
+      alt: 'Google Gemini',
       'data-orig-src': GEMINI_LOGO_URL,
       'data-rasterize-svg': '1',
     });
@@ -712,6 +950,117 @@
     ]);
   }
 
+  function createMoonIconSvg(size = 16) {
+    return svgEl('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }, [
+      svgEl('path', { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' }),
+    ]);
+  }
+
+  function createSunIconSvg(size = 16) {
+    return svgEl('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }, [
+      svgEl('circle', { cx: 12, cy: 12, r: 4.5 }),
+      svgEl('line', { x1: 12, y1: 2, x2: 12, y2: 4.2 }),
+      svgEl('line', { x1: 12, y1: 19.8, x2: 12, y2: 22 }),
+      svgEl('line', { x1: 4.93, y1: 4.93, x2: 6.49, y2: 6.49 }),
+      svgEl('line', { x1: 17.51, y1: 17.51, x2: 19.07, y2: 19.07 }),
+      svgEl('line', { x1: 2, y1: 12, x2: 4.2, y2: 12 }),
+      svgEl('line', { x1: 19.8, y1: 12, x2: 22, y2: 12 }),
+      svgEl('line', { x1: 4.93, y1: 19.07, x2: 6.49, y2: 17.51 }),
+      svgEl('line', { x1: 17.51, y1: 6.49, x2: 19.07, y2: 4.93 }),
+    ]);
+  }
+
+  function createCloseIconSvg(size = 12) {
+    return svgEl('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2.4',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }, [
+      svgEl('line', { x1: 18, y1: 6, x2: 6, y2: 18 }),
+      svgEl('line', { x1: 6, y1: 6, x2: 18, y2: 18 }),
+    ]);
+  }
+
+  function createCopyIconSvg(size = 16) {
+    return svgEl('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }, [
+      svgEl('rect', { x: 9, y: 9, width: 13, height: 13, rx: 2, ry: 2 }),
+      svgEl('path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }),
+    ]);
+  }
+
+  function createDownloadIconSvg(size = 18) {
+    return svgEl('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }, [
+      svgEl('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }),
+      svgEl('polyline', { points: '7 10 12 15 17 10' }),
+      svgEl('line', { x1: 12, y1: 15, x2: 12, y2: 3 }),
+    ]);
+  }
+
+  function createSpinnerIconSvg(size = 18) {
+    const circle = svgEl('path', {
+      d: 'M21 12a9 9 0 1 1-6.22-8.56',
+    });
+    const anim = svgEl('animateTransform', {
+      attributeName: 'transform',
+      type: 'rotate',
+      from: '0 12 12',
+      to: '360 12 12',
+      dur: '0.8s',
+      repeatCount: 'indefinite',
+    });
+    circle.appendChild(anim);
+    return svgEl('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2.2',
+      'stroke-linecap': 'round',
+    }, [circle]);
+  }
+
   function createQuoteWatermarkSvg(color) {
     return svgEl('svg', { width: 72, height: 56, viewBox: '0 0 72 56' }, [
       svgEl('path', {
@@ -721,41 +1070,10 @@
     ]);
   }
 
-  function createQrSvg(url, darkColor) {
-    try {
-      if (typeof window.qrcode !== 'function') return null;
-      const qr = window.qrcode(0, 'M');
-      qr.addData(url);
-      qr.make();
-      const count = qr.getModuleCount();
-      const size = 46;
-      const cell = size / count;
-      const rects = [svgEl('rect', { x: 0, y: 0, width: size, height: size, fill: '#ffffff' })];
-      for (let r = 0; r < count; r++) {
-        for (let c = 0; c < count; c++) {
-          if (qr.isDark(r, c)) {
-            rects.push(
-              svgEl('rect', {
-                x: (c * cell).toFixed(2),
-                y: (r * cell).toFixed(2),
-                width: (cell + 0.25).toFixed(2),
-                height: (cell + 0.25).toFixed(2),
-                fill: darkColor,
-              })
-            );
-          }
-        }
-      }
-      return svgEl('svg', { width: size, height: size, viewBox: `0 0 ${size} ${size}` }, rects);
-    } catch {
-      return null;
-    }
-  }
-
-  // ===== 單一資訊欄（Logo + 日期聲明 + 可選 QR） =====
+  // ===== 單一資訊欄（Google Gemini Logo + 日期聲明） =====
   function buildMetaBar({ theme, prefs, mode, isTop }) {
     if (prefs.metaPosition === 'none') return null;
-    if (!prefs.showLogo && !prefs.showDateInfo && !prefs.showQr) return null;
+    if (!prefs.showLogo && !prefs.showDateInfo) return null;
 
     const bar = el('div', {
       display: 'flex',
@@ -784,7 +1102,7 @@
             fontWeight: '700',
             color: theme.strong,
             letterSpacing: '0.2px',
-          }, { text: 'Gemini' }),
+          }, { text: 'Google Gemini' }),
         ])
       );
     }
@@ -801,23 +1119,6 @@
     }
 
     bar.appendChild(leftCol);
-
-    if (prefs.showQr) {
-      const qrUrl = prefs.useCurrentUrl ? location.href : 'https://gemini.google.com';
-      const qrSvg = createQrSvg(qrUrl, theme.qrDark);
-      if (qrSvg) {
-        bar.appendChild(
-          el('div', {
-            padding: '4px',
-            borderRadius: '6px',
-            background: theme.qrWrapBg,
-            lineHeight: '0',
-            flexShrink: '0',
-          }, {}, [qrSvg])
-        );
-      }
-    }
-
     return bar;
   }
 
@@ -873,9 +1174,7 @@
         if (selectionData.beforeText) {
           quoteBox.appendChild(el('span', { color: theme.fadedText }, { text: selectionData.beforeText }));
         }
-        quoteBox.appendChild(
-          el('span', { color: theme.highlight, fontWeight: '600' }, { text: selectionData.text })
-        );
+        quoteBox.appendChild(buildHighlightedSelectionInline(selectionData.wrapper, theme, fontSize));
         if (selectionData.afterText) {
           quoteBox.appendChild(el('span', { color: theme.fadedText }, { text: selectionData.afterText }));
         }
@@ -930,8 +1229,9 @@
     return card;
   }
 
-  // ===== 圖片 DataURL 內嵌（SVG 自動光柵化為 PNG） =====
+  // ===== 圖片與網頁等寬字型 DataURL 內嵌（確保匯出 PNG 字型與網頁一致） =====
   const dataUrlCache = new Map();
+  const embeddedFontCssCache = new Map();
 
   function rasterizeDataUrlToPng(dataUrl, size = 96) {
     return new Promise((resolve) => {
@@ -964,6 +1264,7 @@
         method: 'GET',
         url,
         responseType: 'blob',
+        timeout: 6000,
         onload: (res) => {
           if (res.status >= 200 && res.status < 300 && res.response) {
             const reader = new FileReader();
@@ -982,8 +1283,158 @@
           }
         },
         onerror: () => resolve(null),
+        ontimeout: () => resolve(null),
       });
     });
+  }
+
+  function fetchTextViaGM(url) {
+    return new Promise((resolve) => {
+      if (!url || typeof GM_xmlhttpRequest !== 'function') return resolve(null);
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        timeout: 5000,
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300 && typeof res.responseText === 'string') {
+            resolve(res.responseText);
+          } else {
+            resolve(null);
+          }
+        },
+        onerror: () => resolve(null),
+        ontimeout: () => resolve(null),
+      });
+    });
+  }
+
+  function parseFontFamilies(fontFamilyStr) {
+    if (!fontFamilyStr) return [];
+    const generic = new Set([
+      'monospace', 'ui-monospace', 'sans-serif', 'serif',
+      'system-ui', 'inherit', 'initial', 'unset', 'fantasy', 'cursive',
+    ]);
+    return fontFamilyStr
+      .split(',')
+      .map((s) => s.trim().replace(/^['"]+|['"]+$/g, '').trim())
+      .filter((s) => s && !generic.has(s.toLowerCase()));
+  }
+
+  async function inlineFontUrlsInBlock(cssBlock, baseHref) {
+    const urlRegex = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
+    const matches = Array.from(cssBlock.matchAll(urlRegex));
+    if (matches.length === 0) return cssBlock;
+
+    let updated = cssBlock;
+    await Promise.all(
+      matches.map(async (m) => {
+        const rawUrl = m[2].trim();
+        if (!rawUrl || rawUrl.startsWith('data:')) return;
+        let absUrl = rawUrl;
+        try {
+          absUrl = new URL(rawUrl, baseHref || location.href).href;
+        } catch {}
+        const dataUrl = await fetchAsDataUrl(absUrl, false);
+        if (dataUrl) {
+          updated = updated.split(m[0]).join(`url("${dataUrl}")`);
+        }
+      })
+    );
+    return updated;
+  }
+
+  async function buildEmbeddedFontCssForFamily(familyName) {
+    const key = familyName.toLowerCase();
+    if (embeddedFontCssCache.has(key)) return embeddedFontCssCache.get(key);
+
+    const matchedBlocks = [];
+
+    for (const sheet of Array.from(document.styleSheets || [])) {
+      try {
+        const rules = sheet.cssRules;
+        if (!rules) continue;
+        for (const rule of Array.from(rules)) {
+          if (rule.type === CSSRule.FONT_FACE_RULE) {
+            const fam = (rule.style.getPropertyValue('font-family') || '')
+              .replace(/^['"]+|['"]+$/g, '')
+              .trim()
+              .toLowerCase();
+            if (fam === key) {
+              matchedBlocks.push({ css: rule.cssText, base: sheet.href || location.href });
+            }
+          }
+        }
+      } catch {
+        if (sheet.href && /fonts\.googleapis\.com|gstatic\.com/i.test(sheet.href)) {
+          const cssText = await fetchTextViaGM(sheet.href);
+          if (cssText) {
+            const blocks = cssText.match(/@font-face\s*\{[^}]+\}/gi) || [];
+            for (const b of blocks) {
+              const fm = b.match(/font-family\s*:\s*['"]?([^;'"]+)['"]?/i);
+              if (fm && fm[1].trim().toLowerCase() === key) {
+                matchedBlocks.push({ css: b, base: sheet.href });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const googleWebMonoFamilies = new Set([
+      'google sans mono',
+      'google sans code',
+      'roboto mono',
+      'jetbrains mono',
+      'fira code',
+      'source code pro',
+    ]);
+
+    if (matchedBlocks.length === 0 && googleWebMonoFamilies.has(key)) {
+      const gfUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(
+        familyName
+      )}:ital,wght@0,400;0,600;0,700;1,400&display=swap`;
+      const cssText = await fetchTextViaGM(gfUrl);
+      if (cssText) {
+        const blocks = cssText.match(/@font-face\s*\{[^}]+\}/gi) || [];
+        for (const b of blocks) {
+          matchedBlocks.push({ css: b, base: gfUrl });
+        }
+      }
+    }
+
+    if (matchedBlocks.length === 0) {
+      embeddedFontCssCache.set(key, '');
+      return '';
+    }
+
+    const inlined = await Promise.all(
+      matchedBlocks.map((item) => inlineFontUrlsInBlock(item.css, item.base))
+    );
+    const result = inlined.join('\n');
+    embeddedFontCssCache.set(key, result);
+    return result;
+  }
+
+  async function inlineCardCodeFonts(cardEl) {
+    const codeNodes = Array.from(cardEl.querySelectorAll('pre, code'));
+    if (codeNodes.length === 0) return;
+
+    const families = new Set();
+    codeNodes.forEach((n) => {
+      parseFontFamilies(n.style.fontFamily).forEach((f) => families.add(f));
+    });
+
+    if (families.size === 0) return;
+
+    const cssChunks = await Promise.all(
+      Array.from(families).map((fam) => buildEmbeddedFontCssForFamily(fam))
+    );
+    const combinedCss = cssChunks.filter(Boolean).join('\n');
+    if (combinedCss) {
+      const styleEl = document.createElement('style');
+      styleEl.textContent = combinedCss;
+      cardEl.insertBefore(styleEl, cardEl.firstChild);
+    }
   }
 
   async function inlineCardImages(cardEl) {
@@ -1014,7 +1465,7 @@
     document.body.appendChild(sandbox);
 
     try {
-      await inlineCardImages(clone);
+      await Promise.all([inlineCardImages(clone), inlineCardCodeFonts(clone)]);
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
       const width = Math.ceil(clone.getBoundingClientRect().width || 440);
@@ -1038,6 +1489,11 @@
         image.onerror = (e) => reject(e);
         image.src = svgDataUrl;
       });
+      if (typeof img.decode === 'function') {
+        try {
+          await img.decode();
+        } catch {}
+      }
 
       const canvas = document.createElement('canvas');
       canvas.width = width * scale;
@@ -1085,6 +1541,7 @@
         fontSize: '12.5px',
         transition: 'background 0.15s',
       }, {
+        type: 'button',
         text: label,
         onClick: () => {
           updateStyle(val);
@@ -1264,7 +1721,7 @@
           fontSize: '20px',
           cursor: 'pointer',
           padding: '0 6px',
-        }, { text: '×', onClick: () => overlay.remove() }),
+        }, { type: 'button', text: '×', onClick: () => overlay.remove() }),
       ])
     );
 
@@ -1284,7 +1741,7 @@
       } else {
         const list = ensureTurnsLoaded();
         const turnListBox = el('div', {
-          maxHeight: '150px',
+          maxHeight: '170px',
           overflowY: 'auto',
           border: '1px solid #2a2c32',
           borderRadius: '10px',
@@ -1329,6 +1786,7 @@
           el('span', {}, { text: T.selectTurns(list.length) }),
           el('div', { display: 'flex', gap: '10px' }, {}, [
             el('button', { fontSize: '11.5px', color: '#8ab4f8', background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
+              type: 'button',
               text: T.selectAll,
               onClick: () => {
                 checkboxes.forEach(({ cb, index }) => { cb.checked = true; selectedIndices.add(index); });
@@ -1336,6 +1794,7 @@
               },
             }),
             el('button', { fontSize: '11.5px', color: '#8ab4f8', background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
+              type: 'button',
               text: T.selectLast,
               onClick: () => {
                 if (!list.length) return;
@@ -1367,17 +1826,6 @@
         )
       );
     }
-
-    sidebar.appendChild(
-      makeSegmented(
-        [['dark', T.themeDark], ['light', T.themeLight]],
-        prefs.themeKey,
-        (v) => {
-          prefs.themeKey = v;
-          refreshPreviewImmediate();
-        }
-      )
-    );
 
     sidebar.appendChild(
       makeSlider(T.cardWidth, 320, 720, 10, prefs.cardWidth, 'px', (v) => {
@@ -1447,38 +1895,33 @@
       ])
     );
 
-    const qrUrlRow = makeCheckRow(T.qrCurrentUrl, prefs.useCurrentUrl, (v) => {
-      prefs.useCurrentUrl = v;
-      refreshPreviewImmediate();
-    });
-    qrUrlRow.style.paddingLeft = '18px';
-    qrUrlRow.style.display = prefs.showQr ? 'flex' : 'none';
-
     metaOptionsBox.appendChild(
       makeCheckRow(T.showLogo, prefs.showLogo, (v) => { prefs.showLogo = v; refreshPreviewImmediate(); })
     );
     metaOptionsBox.appendChild(
       makeCheckRow(T.showDateInfo, prefs.showDateInfo, (v) => { prefs.showDateInfo = v; refreshPreviewImmediate(); })
     );
-    metaOptionsBox.appendChild(
-      makeCheckRow(T.showQr, prefs.showQr, (v) => {
-        prefs.showQr = v;
-        qrUrlRow.style.display = v ? 'flex' : 'none';
-        refreshPreviewImmediate();
-      })
-    );
-    metaOptionsBox.appendChild(qrUrlRow);
     syncMetaOptionsVisibility();
 
     sidebar.appendChild(modeSpecificBox);
     renderModeSpecificControls();
 
+    let isExporting = false;
+    const copyLabelSpan = el('span', {}, { text: T.copyBtn });
+
     async function handleExport(action) {
-      if (!currentCardEl) return;
-      const btn = action === 'download' ? downloadBtn : copyBtn;
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = T.generating;
+      if (!currentCardEl || isExporting) return;
+      isExporting = true;
+      copyBtn.disabled = true;
+      downloadBtn.disabled = true;
+
+      if (action === 'copy') {
+        copyLabelSpan.textContent = T.generating;
+      } else {
+        downloadBtn.textContent = '';
+        downloadBtn.appendChild(createSpinnerIconSvg(18));
+      }
+
       try {
         const blob = await renderCardToPngBlob(currentCardEl, 2);
         if (action === 'download') {
@@ -1486,7 +1929,7 @@
           const prefix = mode === 'selection' ? T.filePrefixSelection : T.filePrefixTurns;
           const a = el('a', {}, {
             href: url,
-            download: `Gemini_${prefix}_${formatDateISO()}.png`,
+            download: `Google_Gemini_${prefix}_${formatDateISO()}.png`,
           });
           document.body.appendChild(a);
           a.click();
@@ -1501,14 +1944,19 @@
         console.error('[Gemini Share Image]', err);
         showToast(T.failedToast, true);
       } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
+        isExporting = false;
+        copyBtn.disabled = false;
+        downloadBtn.disabled = false;
+        copyLabelSpan.textContent = T.copyBtn;
+        downloadBtn.textContent = '';
+        downloadBtn.appendChild(createDownloadIconSvg(18));
       }
     }
 
-    const downloadBtn = el('button', {
-      width: '100%',
-      padding: '10px 0',
+    const copyBtn = el('button', {
+      flex: '1',
+      height: '40px',
+      padding: '0 14px',
       borderRadius: '10px',
       border: 'none',
       background: '#3b82f6',
@@ -1516,25 +1964,63 @@
       fontSize: '14px',
       fontWeight: '600',
       cursor: 'pointer',
-    }, { text: T.downloadBtn, onClick: () => handleExport('download') });
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: '7px',
+      transition: 'background 0.15s',
+    }, {
+      type: 'button',
+      onClick: () => handleExport('copy'),
+    }, [createCopyIconSvg(16), copyLabelSpan]);
 
-    const copyBtn = el('button', {
-      width: '100%',
-      padding: '10px 0',
+    copyBtn.addEventListener('mouseenter', () => {
+      if (!isExporting) copyBtn.style.background = '#2563eb';
+    });
+    copyBtn.addEventListener('mouseleave', () => {
+      copyBtn.style.background = '#3b82f6';
+    });
+
+    const downloadBtn = el('button', {
+      width: '40px',
+      height: '40px',
+      flexShrink: '0',
+      padding: '0',
       borderRadius: '10px',
       border: '1px solid #3b3e47',
       background: '#24262c',
       color: '#f3f4f6',
-      fontSize: '14px',
-      fontWeight: '600',
       cursor: 'pointer',
-    }, { text: T.copyBtn, onClick: () => handleExport('copy') });
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      transition: 'background 0.15s, border-color 0.15s',
+    }, {
+      type: 'button',
+      title: T.downloadBtn,
+      'aria-label': T.downloadBtn,
+      onClick: () => handleExport('download'),
+    }, [createDownloadIconSvg(18)]);
+
+    downloadBtn.addEventListener('mouseenter', () => {
+      if (!isExporting) {
+        downloadBtn.style.background = '#2f323a';
+        downloadBtn.style.borderColor = '#4b4f5c';
+      }
+    });
+    downloadBtn.addEventListener('mouseleave', () => {
+      downloadBtn.style.background = '#24262c';
+      downloadBtn.style.borderColor = '#3b3e47';
+    });
 
     sidebar.appendChild(
-      el('div', { marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '6px' }, {}, [
-        downloadBtn,
-        copyBtn,
-      ])
+      el('div', {
+        marginTop: 'auto',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        paddingTop: '6px',
+      }, {}, [copyBtn, downloadBtn])
     );
 
     dialog.appendChild(sidebar);
@@ -1641,6 +2127,7 @@
       });
 
       shareBtn.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
         const selData = captureCurrentSelection();
@@ -1687,12 +2174,13 @@
       display: 'inline-flex',
       alignItems: 'center',
       gap: '6px',
-    }, { id: SEL_BTN_ID }, [
+    }, { id: SEL_BTN_ID, type: 'button' }, [
       createShareIconSvg(14),
       el('span', {}, { text: T.shareImg }),
     ]);
 
     pop.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       const captured = pendingSelectionData;
@@ -1703,7 +2191,13 @@
   }
 
   document.addEventListener('mouseup', (e) => {
-    if (e.target?.closest?.(`#${SEL_BTN_ID}, #${MODAL_ID}, #${BTN_ID}, highlight-to-ask-menu`)) return;
+    if (
+      e.target?.closest?.(
+        `#${SEL_BTN_ID}, #${MODAL_ID}, #${BTN_ID}, #${HIDE_PROMPT_ID}, highlight-to-ask-menu`
+      )
+    ) {
+      return;
+    }
 
     clearTimeout(fallbackTimer);
     fallbackTimer = setTimeout(() => {
@@ -1735,44 +2229,339 @@
     }
   });
 
-  // ===== 右下角懸浮按鈕 =====
+  // ===== Tampermonkey 右鍵選單與隱藏懸浮按鈕提示 =====
+  let menuCmdShareId = null;
+  let menuCmdToggleFabId = null;
+  let syncFabThemeButtonUI = null;
+
+  function refreshMenuCommands() {
+    if (typeof GM_registerMenuCommand !== 'function') return;
+    if (typeof GM_unregisterMenuCommand === 'function') {
+      if (menuCmdShareId !== null) {
+        try { GM_unregisterMenuCommand(menuCmdShareId); } catch {}
+      }
+      if (menuCmdToggleFabId !== null) {
+        try { GM_unregisterMenuCommand(menuCmdToggleFabId); } catch {}
+      }
+    }
+
+    const prefs = loadPrefs();
+    menuCmdShareId = GM_registerMenuCommand(T.menuCreateShare, () => {
+      openShareModal(captureCurrentSelection());
+    });
+
+    const toggleLabel = prefs.fabHidden ? T.menuShowFab : T.menuHideFab;
+    menuCmdToggleFabId = GM_registerMenuCommand(toggleLabel, () => {
+      const latest = loadPrefs();
+      latest.fabHidden = !latest.fabHidden;
+      savePrefsImmediate(latest);
+      if (latest.fabHidden) {
+        document.getElementById(BTN_ID)?.remove();
+        showToast(T.fabHiddenToast);
+      } else {
+        ensureFab();
+        showToast(T.fabShownToast);
+      }
+      refreshMenuCommands();
+    });
+  }
+
+  function openHideFabPrompt() {
+    document.getElementById(HIDE_PROMPT_ID)?.remove();
+
+    const overlay = el('div', {
+      position: 'fixed',
+      inset: '0',
+      zIndex: '2147483647',
+      background: 'rgba(0,0,0,0.68)',
+      backdropFilter: 'blur(3px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '20px',
+    }, { id: HIDE_PROMPT_ID });
+
+    function closePrompt() {
+      document.removeEventListener('keydown', onKeyDown);
+      overlay.remove();
+    }
+
+    function onKeyDown(e) {
+      if (e.key === 'Escape') closePrompt();
+    }
+    document.addEventListener('keydown', onKeyDown);
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closePrompt();
+    });
+
+    const cancelBtn = el('button', {
+      padding: '8px 14px',
+      borderRadius: '8px',
+      border: '1px solid #3b3e47',
+      background: '#24262c',
+      color: '#e5e7eb',
+      fontSize: '13px',
+      fontWeight: '500',
+      cursor: 'pointer',
+    }, { type: 'button', text: T.hidePromptCancel, onClick: closePrompt });
+
+    const confirmBtn = el('button', {
+      padding: '8px 14px',
+      borderRadius: '8px',
+      border: 'none',
+      background: '#3b82f6',
+      color: '#ffffff',
+      fontSize: '13px',
+      fontWeight: '600',
+      cursor: 'pointer',
+    }, {
+      type: 'button',
+      text: T.hidePromptConfirm,
+      onClick: () => {
+        const prefs = loadPrefs();
+        prefs.fabHidden = true;
+        savePrefsImmediate(prefs);
+        document.getElementById(BTN_ID)?.remove();
+        refreshMenuCommands();
+        closePrompt();
+        showToast(T.fabHiddenToast);
+      },
+    });
+
+    const card = el('div', {
+      width: 'min(380px, 92vw)',
+      background: '#18191c',
+      color: '#e5e7eb',
+      borderRadius: '14px',
+      border: '1px solid #2e3036',
+      padding: '20px 22px',
+      boxShadow: '0 20px 50px rgba(0,0,0,0.55)',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '12px',
+    }, {}, [
+      el('div', { fontSize: '15.5px', fontWeight: '700', color: '#ffffff' }, { text: T.hidePromptTitle }),
+      el('div', { fontSize: '13.5px', lineHeight: '1.6', color: '#d1d5db' }, { text: T.hidePromptBody }),
+      el('div', { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }, {}, [
+        cancelBtn,
+        confirmBtn,
+      ]),
+    ]);
+
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+  }
+
+  // ===== 右下角圓形懸浮按鈕（懸停往上延伸出單圖示深淺主題切換與 × 隱藏鈕） =====
   function ensureFab() {
+    const prefs = loadPrefs();
+    if (prefs.fabHidden) {
+      document.getElementById(BTN_ID)?.remove();
+      return;
+    }
     if (document.getElementById(BTN_ID)) return;
-    const btn = el('button', {
+
+    let collapseTimer = null;
+
+    const capsule = el('div', {
       position: 'fixed',
       right: '24px',
       bottom: '24px',
       zIndex: '2147483640',
-      padding: '10px 16px',
+      width: '44px',
       borderRadius: '999px',
       border: '1px solid rgba(255,255,255,0.14)',
       background: '#1e1f20',
-      color: '#e3e3e3',
-      fontSize: '13.5px',
-      fontWeight: '600',
-      cursor: 'pointer',
-      boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
-      transition: 'transform 0.15s, background 0.15s',
-    }, {
-      id: BTN_ID,
-      text: T.fabLabel,
+      boxShadow: '0 6px 20px rgba(0,0,0,0.38)',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      overflow: 'hidden',
+      transition: 'box-shadow 0.2s ease, border-color 0.2s ease',
+    }, { id: BTN_ID });
+
+    const extraTray = el('div', {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap: '4px',
+      width: '100%',
+      maxHeight: '0px',
+      opacity: '0',
+      paddingTop: '0px',
+      pointerEvents: 'none',
+      transform: 'translateY(8px)',
+      transition:
+        'max-height 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.18s ease, padding-top 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)',
     });
 
-    btn.addEventListener('mousedown', (e) => {
+    const hideBtn = el('button', {
+      width: '26px',
+      height: '26px',
+      padding: '0',
+      borderRadius: '50%',
+      border: 'none',
+      background: 'transparent',
+      color: '#9ca3af',
+      cursor: 'pointer',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      transition: 'background 0.15s, color 0.15s',
+    }, {
+      type: 'button',
+      title: T.fabHideAria,
+      'aria-label': T.fabHideAria,
+    }, [createCloseIconSvg(12)]);
+
+    hideBtn.addEventListener('mouseenter', () => {
+      hideBtn.style.background = 'rgba(239, 68, 68, 0.18)';
+      hideBtn.style.color = '#fca5a5';
+    });
+    hideBtn.addEventListener('mouseleave', () => {
+      hideBtn.style.background = 'transparent';
+      hideBtn.style.color = '#9ca3af';
+    });
+    hideBtn.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
+      e.stopPropagation();
+      setExpanded(false);
+      openHideFabPrompt();
+    });
+
+    const themeBtn = el('button', {
+      width: '34px',
+      height: '34px',
+      padding: '0',
+      borderRadius: '50%',
+      border: 'none',
+      background: 'transparent',
+      cursor: 'pointer',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      transition: 'background 0.15s, color 0.15s, transform 0.15s',
+    }, { type: 'button' });
+
+    function renderThemeBtnState() {
+      const cur = loadPrefs().themeKey;
+      const isDark = cur !== 'light';
+      const label = isDark ? T.themeToggleDarkAria : T.themeToggleLightAria;
+      themeBtn.setAttribute('title', label);
+      themeBtn.setAttribute('aria-label', label);
+      themeBtn.style.color = isDark ? '#93c5fd' : '#fbbf24';
+      themeBtn.textContent = '';
+      themeBtn.appendChild(isDark ? createMoonIconSvg(16) : createSunIconSvg(17));
+    }
+    syncFabThemeButtonUI = renderThemeBtnState;
+    renderThemeBtnState();
+
+    themeBtn.addEventListener('mouseenter', () => {
+      themeBtn.style.background = 'rgba(255,255,255,0.1)';
+    });
+    themeBtn.addEventListener('mouseleave', () => {
+      themeBtn.style.background = 'transparent';
+    });
+    themeBtn.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const curPrefs = loadPrefs();
+      curPrefs.themeKey = curPrefs.themeKey === 'light' ? 'dark' : 'light';
+      savePrefsImmediate(curPrefs);
+      renderThemeBtnState();
+      showToast(curPrefs.themeKey === 'dark' ? T.themeSwitchedDark : T.themeSwitchedLight);
+    });
+
+    const trayDivider = el('div', {
+      width: '22px',
+      height: '1px',
+      background: 'rgba(255,255,255,0.12)',
+      marginTop: '2px',
+    });
+
+    extraTray.appendChild(hideBtn);
+    extraTray.appendChild(themeBtn);
+    extraTray.appendChild(trayDivider);
+
+    const mainBtn = el('button', {
+      width: '44px',
+      height: '44px',
+      flexShrink: '0',
+      padding: '0',
+      borderRadius: '50%',
+      border: 'none',
+      background: 'transparent',
+      color: '#e3e3e3',
+      cursor: 'pointer',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      transition: 'background 0.15s, color 0.15s',
+    }, {
+      type: 'button',
+      title: T.fabAria,
+      'aria-label': T.fabAria,
+    }, [createShareIconSvg(20)]);
+
+    mainBtn.addEventListener('mouseenter', () => {
+      mainBtn.style.background = 'rgba(255,255,255,0.08)';
+      mainBtn.style.color = '#ffffff';
+    });
+    mainBtn.addEventListener('mouseleave', () => {
+      mainBtn.style.background = 'transparent';
+      mainBtn.style.color = '#e3e3e3';
+    });
+    mainBtn.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
       openShareModal(captureCurrentSelection());
     });
-    btn.addEventListener('mouseenter', () => {
-      btn.style.background = '#2a2b2e';
-      btn.style.transform = 'translateY(-1px)';
+
+    function setExpanded(expanded) {
+      if (expanded) {
+        renderThemeBtnState();
+        extraTray.style.maxHeight = '84px';
+        extraTray.style.opacity = '1';
+        extraTray.style.paddingTop = '6px';
+        extraTray.style.pointerEvents = 'auto';
+        extraTray.style.transform = 'translateY(0)';
+        capsule.style.borderColor = 'rgba(255,255,255,0.24)';
+        capsule.style.boxShadow = '0 10px 28px rgba(0,0,0,0.48)';
+      } else {
+        extraTray.style.maxHeight = '0px';
+        extraTray.style.opacity = '0';
+        extraTray.style.paddingTop = '0px';
+        extraTray.style.pointerEvents = 'none';
+        extraTray.style.transform = 'translateY(8px)';
+        capsule.style.borderColor = 'rgba(255,255,255,0.14)';
+        capsule.style.boxShadow = '0 6px 20px rgba(0,0,0,0.38)';
+      }
+    }
+
+    capsule.addEventListener('mouseenter', () => {
+      clearTimeout(collapseTimer);
+      setExpanded(true);
     });
-    btn.addEventListener('mouseleave', () => {
-      btn.style.background = '#1e1f20';
-      btn.style.transform = 'translateY(0)';
+    capsule.addEventListener('mouseleave', () => {
+      clearTimeout(collapseTimer);
+      collapseTimer = setTimeout(() => setExpanded(false), 90);
     });
 
-    document.body.appendChild(btn);
+    capsule.appendChild(extraTray);
+    capsule.appendChild(mainBtn);
+    document.body.appendChild(capsule);
   }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY) return;
+    ensureFab();
+    syncFabThemeButtonUI?.();
+    refreshMenuCommands();
+  });
 
   // ===== 精準監聽 .cdk-overlay-container（串流與長對話零效能負擔） =====
   let overlayObserver = null;
@@ -1804,6 +2593,7 @@
     overlayObserver.observe(container, { childList: true, subtree: true });
   }
 
+  refreshMenuCommands();
   ensureFab();
   attachOverlayObserver();
 
