@@ -4,7 +4,7 @@
 // @name:zh-CN        Google Gemini 网页版对话与划词分享图生成
 // @name:en           Google Gemini Web Share Image Generator (Quote Cards & Long Screenshots)
 // @namespace         https://gemini.google.com/
-// @version           2.6.0
+// @version           2.7.0
 // @description       Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Preserves native code font, customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
 // @description:zh-TW 與 Gemini 原生「問問 Gemini」無縫合併為單一膠囊選單，反白文字即可建立摘錄分享卡，也支援整段對話長圖；保留網頁原生等寬程式碼字型，懸浮按鈕支援單圖示切換深淺主題與右鍵選單控制，流暢不延遲
 // @description:zh-CN 与 Gemini 原生「问问 Gemini」无缝合并为单一胶囊菜单，划词即可生成金句分享卡，也支持整段对话长图；保留网页原生等宽代码字体，悬浮按钮支持单图标切换深浅主题与右键菜单控制，流畅零卡顿
@@ -257,9 +257,25 @@
       tableWrapBg: '#121316',
       tableHeaderBg: '#1c1e22',
       tableBorder: '#2a2c32',
-      codeBg: '#101114',
-      codeHeaderBg: '#191b1f',
-      codeText: '#e2e8f0',
+      codeBg: '#0d1017',
+      codeHeaderBg: '#161b24',
+      codeBorder: '#262d3d',
+      codeText: '#e6edf3',
+      codeLineNum: 'rgba(139, 148, 158, 0.48)',
+      codeBadgeBg: 'rgba(255, 255, 255, 0.06)',
+      codeBadgeText: '#9ca3af',
+      syntax: {
+        comment: '#7d8590',
+        string: '#a5d6ff',
+        keyword: '#ff7b72',
+        func: '#d2a8ff',
+        flag: '#ffa657',
+        number: '#79c0ff',
+        variable: '#7ee787',
+        operator: '#ff7b72',
+        key: '#79c0ff',
+        placeholder: '#f2cc60',
+      },
       inlineCodeBg: '#26282e',
       link: '#8ab4f8',
     },
@@ -280,9 +296,25 @@
       tableWrapBg: '#f9fafb',
       tableHeaderBg: '#f3f4f6',
       tableBorder: '#e5e7eb',
-      codeBg: '#f8fafc',
-      codeHeaderBg: '#f1f5f9',
-      codeText: '#1e293b',
+      codeBg: '#f6f8fa',
+      codeHeaderBg: '#edf1f5',
+      codeBorder: '#d8dee6',
+      codeText: '#24292f',
+      codeLineNum: 'rgba(87, 96, 106, 0.5)',
+      codeBadgeBg: 'rgba(15, 23, 42, 0.06)',
+      codeBadgeText: '#57606a',
+      syntax: {
+        comment: '#6e7781',
+        string: '#0a3069',
+        keyword: '#cf222e',
+        func: '#8250df',
+        flag: '#953800',
+        number: '#0550ae',
+        variable: '#116329',
+        operator: '#cf222e',
+        key: '#0550ae',
+        placeholder: '#9a6700',
+      },
       inlineCodeBg: '#f1f5f9',
       link: '#1a73e8',
     },
@@ -326,23 +358,44 @@
     return `${y}-${m}-${d}`;
   }
 
+  const ACCENT_COLOR = '#3D2898';
+  const ACCENT_HOVER = '#4E35B8';
+  const ACCENT_LINK = '#a78bfa';
+
+  function announceNative(msg) {
+    try {
+      const announcer =
+        document.getElementById('cdk-live-announcer-0') ||
+        document.querySelector('.cdk-live-announcer-element');
+      if (!announcer) return;
+      announcer.textContent = '';
+      requestAnimationFrame(() => {
+        announcer.textContent = `${msg}\u00A0`;
+      });
+    } catch {}
+  }
+
   let activeToast = null;
   function showToast(msg, isError = false) {
+    announceNative(msg);
     activeToast?.remove();
-    const hasFab = Boolean(document.getElementById(BTN_ID));
     const toast = el('div', {
       position: 'fixed',
-      bottom: hasFab ? '82px' : '28px',
-      right: '24px',
+      bottom: '28px',
+      left: '50%',
+      transform: 'translateX(-50%)',
       zIndex: '2147483647',
-      padding: '10px 16px',
+      padding: '10px 18px',
       borderRadius: '10px',
       background: isError ? '#991b1b' : '#26282e',
       color: '#ffffff',
       fontSize: '13px',
-      boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+      fontWeight: '500',
+      maxWidth: 'calc(100vw - 32px)',
+      textAlign: 'center',
+      boxShadow: '0 8px 28px rgba(0,0,0,0.42)',
       border: '1px solid rgba(255,255,255,0.12)',
-      transition: 'opacity 0.25s',
+      transition: 'opacity 0.22s',
       pointerEvents: 'none',
     }, { text: msg });
     activeToast = toast;
@@ -352,8 +405,8 @@
       setTimeout(() => {
         if (activeToast === toast) activeToast = null;
         toast.remove();
-      }, 260);
-    }, 2400);
+      }, 240);
+    }, 2200);
   }
 
   // ===== 偵測網頁實際使用的等寬程式碼字型 =====
@@ -496,6 +549,7 @@
         beforeText: '',
         afterText: '',
         hasComplexNodes: true,
+        isCodeOnly: true,
       };
     }
 
@@ -691,8 +745,310 @@
     return frag;
   }
 
+  // ===== 輕量本地語法上色器（零外部依賴，相容 Trusted Types 與深淺主題） =====
+  const COMMON_KEYWORDS = new Set([
+    'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'do', 'switch', 'case',
+    'default', 'break', 'continue', 'try', 'catch', 'finally', 'throw', 'new', 'class', 'extends',
+    'import', 'export', 'from', 'as', 'async', 'await', 'typeof', 'instanceof', 'in', 'of', 'void',
+    'true', 'false', 'null', 'undefined', 'this', 'super', 'static', 'public', 'private', 'protected',
+    'interface', 'type', 'enum', 'struct', 'fn', 'pub', 'mut', 'impl', 'match', 'use', 'mod',
+    'def', 'elif', 'lambda', 'pass', 'yield', 'with', 'None', 'True', 'False', 'and', 'or', 'not',
+    'func', 'package', 'defer', 'go', 'chan', 'select', 'range', 'map',
+    'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'JOIN',
+    'LEFT', 'RIGHT', 'INNER', 'OUTER', 'ON', 'GROUP', 'BY', 'ORDER', 'LIMIT', 'AS', 'AND', 'OR', 'NOT',
+    'param', 'begin', 'process', 'end', 'foreach', 'elseif', 'trap', 'filter',
+  ]);
+
+  const SHELL_LANGS = new Set(['powershell', 'pwsh', 'ps1', 'bash', 'sh', 'zsh', 'shell', 'console', 'terminal', 'cmd', 'bat']);
+  const SHELL_CMDS = new Set([
+    'gh', 'git', 'curl', 'wget', 'npm', 'npx', 'pnpm', 'yarn', 'node', 'python', 'python3', 'pip',
+    'docker', 'kubectl', 'ssh', 'scp', 'cd', 'ls', 'dir', 'mkdir', 'rm', 'cp', 'mv', 'cat', 'echo',
+    'grep', 'rg', 'sed', 'awk', 'find', 'chmod', 'chown', 'sudo', 'apt', 'brew', 'winget', 'choco',
+    'scoop', 'code', 'pwsh', 'powershell', 'export', 'set', 'unset', 'source',
+  ]);
+
+  function tokenizeCodeLine(line, langLower) {
+    const tokens = [];
+    const isShell = SHELL_LANGS.has(langLower);
+    const isJson = langLower === 'json' || langLower === 'jsonc';
+    const isHtml = langLower === 'html' || langLower === 'xml' || langLower === 'svg';
+    let i = 0;
+    const n = line.length;
+    let seenNonSpace = false;
+
+    const push = (type, text) => {
+      if (!text) return;
+      if (tokens.length && tokens[tokens.length - 1].type === type) {
+        tokens[tokens.length - 1].text += text;
+      } else {
+        tokens.push({ type, text });
+      }
+    };
+
+    while (i < n) {
+      const ch = line[i];
+
+      if (ch === ' ' || ch === '\t') {
+        let j = i + 1;
+        while (j < n && (line[j] === ' ' || line[j] === '\t')) j++;
+        push('plain', line.slice(i, j));
+        i = j;
+        continue;
+      }
+
+      const atCmdStart = !seenNonSpace;
+      seenNonSpace = true;
+
+      if (ch === '/' && line[i + 1] === '/') {
+        push('comment', line.slice(i));
+        break;
+      }
+      if (ch === '/' && line[i + 1] === '*') {
+        const end = line.indexOf('*/', i + 2);
+        if (end !== -1) {
+          push('comment', line.slice(i, end + 2));
+          i = end + 2;
+          continue;
+        }
+        push('comment', line.slice(i));
+        break;
+      }
+      if (ch === '#' && !isHtml && (isShell || langLower === 'python' || langLower === 'py' || langLower === 'yaml' || langLower === 'yml' || langLower === 'toml' || langLower === 'ruby' || langLower === '')) {
+        push('comment', line.slice(i));
+        break;
+      }
+
+      if (ch === '"' || ch === "'" || (ch === '`' && !isShell)) {
+        const quote = ch;
+        let j = i + 1;
+        while (j < n) {
+          if (line[j] === '\\' && j + 1 < n) {
+            j += 2;
+            continue;
+          }
+          if (line[j] === quote) {
+            j++;
+            break;
+          }
+          j++;
+        }
+        const strVal = line.slice(i, j);
+        let k = j;
+        while (k < n && line[k] === ' ') k++;
+        if (quote === '"' && line[k] === ':' && (isJson || langLower === 'yaml' || langLower === 'js' || langLower === 'javascript' || langLower === 'ts' || langLower === 'typescript')) {
+          push('key', strVal);
+        } else if (isShell && quote === '"' && /<[^<>\s]+>/.test(strVal)) {
+          let last = 0;
+          const re = /<[^<>\s]+>/g;
+          let m;
+          while ((m = re.exec(strVal)) !== null) {
+            if (m.index > last) push('string', strVal.slice(last, m.index));
+            push('placeholder', m[0]);
+            last = m.index + m[0].length;
+          }
+          if (last < strVal.length) push('string', strVal.slice(last));
+        } else {
+          push('string', strVal);
+        }
+        i = j;
+        continue;
+      }
+
+      if (isShell && ch === '`') {
+        push('operator', '`');
+        i++;
+        continue;
+      }
+
+      if (ch === '$' && i + 1 < n && /[A-Za-z_{]/.test(line[i + 1])) {
+        let j = i + 1;
+        if (line[j] === '{') {
+          const end = line.indexOf('}', j + 1);
+          j = end !== -1 ? end + 1 : n;
+        } else {
+          while (j < n && /[A-Za-z0-9_:]/.test(line[j])) j++;
+        }
+        push('variable', line.slice(i, j));
+        i = j;
+        continue;
+      }
+
+      if ((isShell || langLower === '') && ch === '-' && (i === 0 || /\s/.test(line[i - 1])) && i + 1 < n && /[A-Za-z-]/.test(line[i + 1])) {
+        let j = i + 1;
+        while (j < n && /[A-Za-z0-9_-]/.test(line[j])) j++;
+        push('flag', line.slice(i, j));
+        i = j;
+        continue;
+      }
+
+      if (isHtml && ch === '<') {
+        const end = line.indexOf('>', i + 1);
+        if (end !== -1) {
+          push('keyword', line.slice(i, end + 1));
+          i = end + 1;
+          continue;
+        }
+      }
+
+      if (/[0-9]/.test(ch) && (i === 0 || !/[A-Za-z0-9_]/.test(line[i - 1]))) {
+        let j = i + 1;
+        while (j < n && /[0-9a-fA-FxX._]/.test(line[j])) j++;
+        push('number', line.slice(i, j));
+        i = j;
+        continue;
+      }
+
+      if (/[A-Za-z_@]/.test(ch)) {
+        let j = i + 1;
+        while (j < n && /[A-Za-z0-9_-]/.test(line[j])) {
+          if (!isShell && line[j] === '-') break;
+          j++;
+        }
+        const word = line.slice(i, j);
+        if (word.startsWith('@')) {
+          push('func', word);
+        } else if (isShell && atCmdStart && (SHELL_CMDS.has(word.toLowerCase()) || /^[A-Z][a-z]+-[A-Z][a-zA-Z]+$/.test(word))) {
+          push('func', word);
+        } else if (COMMON_KEYWORDS.has(word)) {
+          push('keyword', word);
+        } else if (line[j] === '(') {
+          push('func', word);
+        } else if (line[j] === ':' && !isShell) {
+          push('key', word);
+        } else {
+          push('plain', word);
+        }
+        i = j;
+        continue;
+      }
+
+      if ('=+-*/<>!&|?:;'.includes(ch)) {
+        push('operator', ch);
+        i++;
+        continue;
+      }
+
+      push('plain', ch);
+      i++;
+    }
+
+    return tokens;
+  }
+
+  function buildCodeBlockCard({ codeText, lang, codeFont, theme, baseFontSize, isStandalone = false }) {
+    const fs = (ratio) => `${(baseFontSize * ratio).toFixed(1)}px`;
+    const langLower = (lang || '').trim().toLowerCase();
+    const lines = codeText.split(/\r?\n/);
+    const showLineNumbers = lines.length >= 2;
+    const borderColor = theme.codeBorder || theme.tableBorder;
+    const syntax = theme.syntax || {};
+
+    const dots = el('div', { display: 'flex', alignItems: 'center', gap: '6px' }, {}, [
+      el('span', { width: '10px', height: '10px', borderRadius: '50%', background: '#ff5f56', display: 'inline-block' }),
+      el('span', { width: '10px', height: '10px', borderRadius: '50%', background: '#ffbd2e', display: 'inline-block' }),
+      el('span', { width: '10px', height: '10px', borderRadius: '50%', background: '#27c93f', display: 'inline-block' }),
+    ]);
+
+    const headerChildren = [dots];
+    if (lang) {
+      headerChildren.push(
+        el('span', {
+          padding: '2px 9px',
+          borderRadius: '999px',
+          background: theme.codeBadgeBg || 'rgba(128,128,128,0.12)',
+          color: theme.codeBadgeText || theme.muted,
+          fontSize: fs(0.72),
+          fontWeight: '600',
+          letterSpacing: '0.3px',
+          fontFamily: codeFont,
+          lineHeight: '1.4',
+        }, { text: lang })
+      );
+    }
+
+    const header = el('div', {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: '10px 14px',
+      background: theme.codeHeaderBg,
+      borderBottom: `1px solid ${borderColor}`,
+    }, {}, headerChildren);
+
+    const tableEl = el('div', {
+      display: 'table',
+      width: '100%',
+      borderCollapse: 'collapse',
+      fontFamily: codeFont,
+      fontSize: fs(0.86),
+      lineHeight: '1.65',
+      color: theme.codeText,
+    });
+
+    lines.forEach((lineText, idx) => {
+      const row = el('div', { display: 'table-row' });
+
+      if (showLineNumbers) {
+        row.appendChild(
+          el('div', {
+            display: 'table-cell',
+            width: '1%',
+            whiteSpace: 'nowrap',
+            textAlign: 'right',
+            verticalAlign: 'top',
+            paddingRight: '14px',
+            color: theme.codeLineNum || theme.muted,
+            fontSize: fs(0.78),
+            userSelect: 'none',
+          }, { text: String(idx + 1) })
+        );
+      }
+
+      const codeCell = el('div', {
+        display: 'table-cell',
+        verticalAlign: 'top',
+        whiteSpace: 'pre-wrap',
+        overflowWrap: 'anywhere',
+        wordBreak: 'break-word',
+      });
+
+      if (!lineText) {
+        codeCell.appendChild(document.createTextNode('\u00A0'));
+      } else {
+        const tokens = tokenizeCodeLine(lineText, langLower);
+        tokens.forEach((tok) => {
+          if (tok.type === 'plain' || !syntax[tok.type]) {
+            codeCell.appendChild(document.createTextNode(tok.text));
+          } else {
+            const st = { color: syntax[tok.type] };
+            if (tok.type === 'comment') st.fontStyle = 'italic';
+            codeCell.appendChild(el('span', st, { text: tok.text }));
+          }
+        });
+      }
+
+      row.appendChild(codeCell);
+      tableEl.appendChild(row);
+    });
+
+    const codeBody = el('div', {
+      padding: '14px 16px',
+      background: theme.codeBg,
+      overflow: 'hidden',
+    }, {}, [tableEl]);
+
+    return el('div', {
+      margin: isStandalone ? '0' : '12px 0',
+      borderRadius: '12px',
+      border: `1px solid ${borderColor}`,
+      background: theme.codeBg,
+      boxShadow: isStandalone ? '0 8px 24px rgba(0, 0, 0, 0.22)' : 'none',
+      overflow: 'hidden',
+    }, {}, [header, codeBody]);
+  }
+
   // ===== 淨化並套用內聯樣式 =====
-  function buildCleanContent(sourceNode, theme, baseFontSize) {
+  function buildCleanContent(sourceNode, theme, baseFontSize, isStandaloneCode = false) {
     const fs = (ratio) => `${(baseFontSize * ratio).toFixed(1)}px`;
 
     const root = el('div', {
@@ -741,41 +1097,14 @@
           getPageCodeFontFamily(codeEl);
         const codeText = codeEl.textContent.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, '');
 
-        const children = [];
-        if (lang) {
-          children.push(
-            el('div', {
-              padding: '6px 12px',
-              background: theme.codeHeaderBg,
-              borderBottom: `1px solid ${theme.tableBorder}`,
-              fontSize: fs(0.78),
-              color: theme.muted,
-              fontFamily: codeFont,
-            }, { text: lang })
-          );
-        }
-        children.push(
-          el('pre', {
-            margin: '0',
-            padding: '12px',
-            overflow: 'hidden',
-            whiteSpace: 'pre-wrap',
-            overflowWrap: 'anywhere',
-            wordBreak: 'break-word',
-            fontSize: fs(0.86),
-            lineHeight: '1.55',
-            color: theme.codeText,
-            fontFamily: codeFont,
-          }, { text: codeText })
-        );
-
-        return el('div', {
-          margin: '12px 0',
-          borderRadius: '10px',
-          border: `1px solid ${theme.tableBorder}`,
-          background: theme.codeBg,
-          overflow: 'hidden',
-        }, {}, children);
+        return buildCodeBlockCard({
+          codeText,
+          lang,
+          codeFont,
+          theme,
+          baseFontSize,
+          isStandalone: isStandaloneCode,
+        });
       }
 
       if (tag === 'TABLE') {
@@ -1144,21 +1473,24 @@
       if (topBar) card.appendChild(topBar);
     }
 
+    const isCodeOnly = Boolean(mode === 'selection' && selectionData?.isCodeOnly);
     const body = el('div', {
       position: 'relative',
-      padding: '26px 26px',
+      padding: isCodeOnly ? '20px 22px' : '26px 26px',
       overflow: 'hidden',
     });
 
     if (mode === 'selection' && selectionData) {
-      const wm = el('div', {
-        position: 'absolute',
-        top: '14px',
-        right: '20px',
-        pointerEvents: 'none',
-        lineHeight: '0',
-      }, {}, [createQuoteWatermarkSvg(theme.quoteMark)]);
-      body.appendChild(wm);
+      if (!isCodeOnly) {
+        const wm = el('div', {
+          position: 'absolute',
+          top: '14px',
+          right: '20px',
+          pointerEvents: 'none',
+          lineHeight: '0',
+        }, {}, [createQuoteWatermarkSvg(theme.quoteMark)]);
+        body.appendChild(wm);
+      }
 
       const contentLayer = el('div', { position: 'relative', zIndex: '1' });
 
@@ -1180,7 +1512,7 @@
         }
         contentLayer.appendChild(quoteBox);
       } else {
-        contentLayer.appendChild(buildCleanContent(selectionData.wrapper, theme, fontSize));
+        contentLayer.appendChild(buildCleanContent(selectionData.wrapper, theme, fontSize, isCodeOnly));
       }
 
       body.appendChild(contentLayer);
@@ -1461,6 +1793,8 @@
     const clone = cardEl.cloneNode(true);
     clone.style.borderRadius = '0';
     clone.style.boxShadow = 'none';
+    clone.style.transform = '';
+    clone.style.transformOrigin = '';
     sandbox.appendChild(clone);
     document.body.appendChild(sandbox);
 
@@ -1525,7 +1859,7 @@
     function updateStyle(val) {
       Object.entries(btns).forEach(([k, b]) => {
         const active = k === val;
-        b.style.background = active ? '#3b82f6' : 'transparent';
+        b.style.background = active ? ACCENT_COLOR : 'transparent';
         b.style.color = active ? '#ffffff' : '#9ca3af';
         b.style.fontWeight = active ? '600' : '400';
       });
@@ -1561,7 +1895,7 @@
     const input = el('input', {
       width: '100%',
       cursor: 'pointer',
-      accentColor: '#3b82f6',
+      accentColor: ACCENT_COLOR,
       margin: '4px 0 0 0',
     }, { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) });
 
@@ -1583,7 +1917,7 @@
   }
 
   function makeCheckRow(label, checked, onChange) {
-    const cb = el('input', { cursor: 'pointer', accentColor: '#3b82f6' }, { type: 'checkbox' });
+    const cb = el('input', { cursor: 'pointer', accentColor: ACCENT_COLOR }, { type: 'checkbox' });
     cb.checked = checked;
     cb.addEventListener('change', () => onChange(cb.checked));
     return el('label', {
@@ -1596,10 +1930,157 @@
     }, {}, [cb, el('span', {}, { text: label })]);
   }
 
+  const MODAL_STYLE_ID = 'gemini-share-modal-responsive-style';
+
+  function ensureModalResponsiveStyle() {
+    if (document.getElementById(MODAL_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = MODAL_STYLE_ID;
+    style.textContent = `
+      #${MODAL_ID} {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483646;
+        background: rgba(0, 0, 0, 0.74);
+        backdrop-filter: blur(4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        box-sizing: border-box;
+      }
+      #${MODAL_ID} .gsi-dialog {
+        width: min(1060px, 96vw);
+        height: min(88vh, 840px);
+        background: #18191c;
+        color: #e5e7eb;
+        border-radius: 16px;
+        border: 1px solid #2e3036;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+      #${MODAL_ID} .gsi-header {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 18px 14px 20px;
+        background: #18191c;
+        border-bottom: 1px solid #2a2c32;
+      }
+      #${MODAL_ID} .gsi-body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: row;
+        overflow: hidden;
+      }
+      #${MODAL_ID} .gsi-preview {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        background: #0d0e10;
+        overflow: auto;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        padding: 28px 20px;
+        box-sizing: border-box;
+      }
+      #${MODAL_ID} .gsi-sidebar {
+        width: 320px;
+        flex-shrink: 0;
+        min-height: 0;
+        background: #18191c;
+        border-left: 1px solid #2a2c32;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      #${MODAL_ID} .gsi-controls {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 16px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        box-sizing: border-box;
+      }
+      #${MODAL_ID} .gsi-footer {
+        flex-shrink: 0;
+        padding: 12px 18px;
+        border-top: 1px solid #2a2c32;
+        background: #18191c;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        box-sizing: border-box;
+      }
+      @media (max-width: 767px) {
+        #${MODAL_ID} {
+          padding: 0;
+        }
+        #${MODAL_ID} .gsi-dialog {
+          width: 100vw;
+          height: 100dvh;
+          max-width: 100vw;
+          max-height: 100dvh;
+          border-radius: 0;
+          border: none;
+        }
+        #${MODAL_ID} .gsi-header {
+          padding: 12px 14px 12px 16px;
+        }
+        #${MODAL_ID} .gsi-body {
+          flex-direction: column;
+        }
+        #${MODAL_ID} .gsi-preview {
+          flex: 0 0 38dvh;
+          max-height: 38dvh;
+          padding: 14px 12px;
+          border-bottom: 1px solid #2a2c32;
+        }
+        #${MODAL_ID} .gsi-sidebar {
+          width: 100%;
+          flex: 1;
+          min-height: 0;
+          border-left: none;
+        }
+        #${MODAL_ID} .gsi-controls {
+          padding: 14px 16px;
+          gap: 12px;
+        }
+        #${MODAL_ID} .gsi-footer {
+          padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px)) 16px;
+        }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function createCheckIconSvg(size = 16) {
+    return svgEl('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2.4',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }, [
+      svgEl('polyline', { points: '20 6 9 17 4 12' }),
+    ]);
+  }
+
   // ===== 開啟分享設定與預覽 Modal =====
   function openShareModal(initialSelection = null) {
     document.getElementById(MODAL_ID)?.remove();
     hideSelectionPopover();
+    ensureModalResponsiveStyle();
 
     const selectionData = initialSelection || captureCurrentSelection();
     const hasConv = hasAnyConversation();
@@ -1627,63 +2108,90 @@
 
     if (mode === 'turns') ensureTurnsLoaded();
 
-    const overlay = el('div', {
-      position: 'fixed',
-      inset: '0',
-      zIndex: '2147483646',
-      background: 'rgba(0,0,0,0.74)',
-      backdropFilter: 'blur(4px)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: '20px',
-    }, { id: MODAL_ID });
+    const overlay = el('div', {}, { id: MODAL_ID });
+
+    function closeModal() {
+      resizeObserver?.disconnect();
+      document.removeEventListener('keydown', onModalKeyDown);
+      overlay.remove();
+    }
+
+    function onModalKeyDown(e) {
+      if (e.key === 'Escape') closeModal();
+    }
+    document.addEventListener('keydown', onModalKeyDown);
 
     overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) overlay.remove();
+      if (e.target === overlay) closeModal();
     });
 
-    const dialog = el('div', {
-      width: 'min(1040px, 96vw)',
-      height: 'min(88vh, 840px)',
-      background: '#18191c',
-      color: '#e5e7eb',
-      borderRadius: '16px',
-      border: '1px solid #2e3036',
-      display: 'flex',
-      overflow: 'hidden',
-      boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
-    });
+    const dialog = el('div', {}, { className: 'gsi-dialog' });
 
-    const sidebar = el('div', {
-      width: '310px',
-      flexShrink: '0',
-      borderRight: '1px solid #2a2c32',
-      padding: '18px 20px',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '14px',
-      overflowY: 'auto',
-      boxSizing: 'border-box',
-    });
-
-    const previewWrap = el('div', {
-      flex: '1',
-      background: '#0d0e10',
-      overflow: 'auto',
-      display: 'flex',
+    const closeBtn = el('button', {
+      width: '32px',
+      height: '32px',
+      borderRadius: '8px',
+      background: 'transparent',
+      border: 'none',
+      color: '#9ca3af',
+      cursor: 'pointer',
+      display: 'inline-flex',
+      alignItems: 'center',
       justifyContent: 'center',
-      alignItems: 'flex-start',
-      padding: '28px',
-      boxSizing: 'border-box',
+      transition: 'background 0.15s, color 0.15s',
+    }, {
+      type: 'button',
+      'aria-label': 'Close',
+      onClick: closeModal,
+    }, [createCloseIconSvg(16)]);
+
+    closeBtn.addEventListener('mouseenter', () => {
+      closeBtn.style.background = 'rgba(255, 255, 255, 0.08)';
+      closeBtn.style.color = '#ffffff';
     });
+    closeBtn.addEventListener('mouseleave', () => {
+      closeBtn.style.background = 'transparent';
+      closeBtn.style.color = '#9ca3af';
+    });
+
+    const modalHeader = el('div', {}, { className: 'gsi-header' }, [
+      el('div', { fontSize: '16px', fontWeight: '700', color: '#ffffff' }, { text: T.modalTitle }),
+      closeBtn,
+    ]);
+
+    const modalBody = el('div', {}, { className: 'gsi-body' });
+    const previewWrap = el('div', {}, { className: 'gsi-preview' });
+    const sidebar = el('div', {}, { className: 'gsi-sidebar' });
+    const controlsScroll = el('div', {}, { className: 'gsi-controls' });
 
     let currentCardEl = null;
+    let currentStageEl = null;
     let rafId = null;
+
+    function fitPreviewScale() {
+      if (!currentCardEl || !currentStageEl) return;
+      const cs = window.getComputedStyle(previewWrap);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const availW = Math.max(180, previewWrap.clientWidth - padX);
+      const cardW = Number(prefs.cardWidth) || 440;
+      const scale = cardW > availW ? availW / cardW : 1;
+
+      currentCardEl.style.transformOrigin = 'top left';
+      currentCardEl.style.transform = scale < 1 ? `scale(${scale})` : '';
+
+      const naturalH = currentCardEl.offsetHeight || currentCardEl.scrollHeight || 0;
+      currentStageEl.style.width = `${Math.round(cardW * scale)}px`;
+      currentStageEl.style.height = naturalH ? `${Math.ceil(naturalH * scale)}px` : 'auto';
+    }
+
+    const resizeObserver = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => fitPreviewScale())
+      : null;
 
     function refreshPreviewImmediate() {
       savePrefsDebounced(prefs);
       previewWrap.textContent = '';
+      currentStageEl = null;
 
       if (mode === 'turns') {
         ensureTurnsLoaded();
@@ -1700,7 +2208,14 @@
       currentCardEl.style.borderRadius = '14px';
       currentCardEl.style.boxShadow = '0 14px 44px rgba(0,0,0,0.5)';
       currentCardEl.style.flexShrink = '0';
-      previewWrap.appendChild(currentCardEl);
+
+      currentStageEl = el('div', {
+        position: 'relative',
+        flexShrink: '0',
+      }, {}, [currentCardEl]);
+
+      previewWrap.appendChild(currentStageEl);
+      requestAnimationFrame(() => fitPreviewScale());
     }
 
     function refreshPreviewScheduled() {
@@ -1710,20 +2225,6 @@
         refreshPreviewImmediate();
       });
     }
-
-    sidebar.appendChild(
-      el('div', { display: 'flex', justifyContent: 'space-between', alignItems: 'center' }, {}, [
-        el('div', { fontSize: '16px', fontWeight: '700', color: '#ffffff' }, { text: T.modalTitle }),
-        el('button', {
-          background: 'transparent',
-          border: 'none',
-          color: '#9ca3af',
-          fontSize: '20px',
-          cursor: 'pointer',
-          padding: '0 6px',
-        }, { type: 'button', text: '×', onClick: () => overlay.remove() }),
-      ])
-    );
 
     const modeSpecificBox = el('div', { display: 'flex', flexDirection: 'column', gap: '10px' });
 
@@ -1754,7 +2255,7 @@
 
         const checkboxes = [];
         list.forEach((turn, i) => {
-          const cb = el('input', { cursor: 'pointer', marginTop: '2px', accentColor: '#3b82f6' }, { type: 'checkbox' });
+          const cb = el('input', { cursor: 'pointer', marginTop: '2px', accentColor: ACCENT_COLOR }, { type: 'checkbox' });
           cb.checked = selectedIndices.has(turn.index);
           cb.addEventListener('change', () => {
             if (cb.checked) selectedIndices.add(turn.index);
@@ -1785,7 +2286,7 @@
         }, {}, [
           el('span', {}, { text: T.selectTurns(list.length) }),
           el('div', { display: 'flex', gap: '10px' }, {}, [
-            el('button', { fontSize: '11.5px', color: '#8ab4f8', background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
+            el('button', { fontSize: '11.5px', color: ACCENT_LINK, background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
               type: 'button',
               text: T.selectAll,
               onClick: () => {
@@ -1793,7 +2294,7 @@
                 refreshPreviewImmediate();
               },
             }),
-            el('button', { fontSize: '11.5px', color: '#8ab4f8', background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
+            el('button', { fontSize: '11.5px', color: ACCENT_LINK, background: 'none', border: 'none', cursor: 'pointer', padding: '0' }, {
               type: 'button',
               text: T.selectLast,
               onClick: () => {
@@ -1814,7 +2315,7 @@
     }
 
     if (selectionData && hasConv) {
-      sidebar.appendChild(
+      controlsScroll.appendChild(
         makeSegmented(
           [['selection', T.modeSelection], ['turns', T.modeTurns]],
           mode,
@@ -1827,14 +2328,17 @@
       );
     }
 
-    sidebar.appendChild(
+    controlsScroll.appendChild(
       makeSlider(T.cardWidth, 320, 720, 10, prefs.cardWidth, 'px', (v) => {
         prefs.cardWidth = v;
         savePrefsDebounced(prefs);
-        if (currentCardEl) currentCardEl.style.width = `${v}px`;
+        if (currentCardEl) {
+          currentCardEl.style.width = `${v}px`;
+          fitPreviewScale();
+        }
       })
     );
-    sidebar.appendChild(
+    controlsScroll.appendChild(
       makeSlider(T.fontSize, 12, 24, 1, prefs.fontSize, 'px', (v) => {
         prefs.fontSize = v;
         refreshPreviewScheduled();
@@ -1859,9 +2363,12 @@
     fontInput.addEventListener('input', () => {
       prefs.customFont = fontInput.value;
       savePrefsDebounced(prefs);
-      if (currentCardEl) currentCardEl.style.fontFamily = fontInput.value.trim() || 'initial';
+      if (currentCardEl) {
+        currentCardEl.style.fontFamily = fontInput.value.trim() || 'initial';
+        fitPreviewScale();
+      }
     });
-    sidebar.appendChild(
+    controlsScroll.appendChild(
       el('div', { display: 'flex', flexDirection: 'column', gap: '5px' }, {}, [
         el('div', { fontSize: '12.5px', color: '#9ca3af' }, { text: T.fontLabel }),
         fontInput,
@@ -1879,7 +2386,7 @@
       metaOptionsBox.style.display = prefs.metaPosition === 'none' ? 'none' : 'flex';
     }
 
-    sidebar.appendChild(
+    controlsScroll.appendChild(
       el('div', { display: 'flex', flexDirection: 'column', gap: '8px' }, {}, [
         el('div', { fontSize: '12.5px', color: '#9ca3af' }, { text: T.metaPosLabel }),
         makeSegmented(
@@ -1903,17 +2410,26 @@
     );
     syncMetaOptionsVisibility();
 
-    sidebar.appendChild(modeSpecificBox);
+    controlsScroll.appendChild(modeSpecificBox);
     renderModeSpecificControls();
 
     let isExporting = false;
+    let copyFeedbackTimer = null;
+    const copyIconWrap = el('span', { display: 'inline-flex', alignItems: 'center' }, {}, [createCopyIconSvg(16)]);
     const copyLabelSpan = el('span', {}, { text: T.copyBtn });
+
+    function resetCopyBtnVisual() {
+      copyIconWrap.textContent = '';
+      copyIconWrap.appendChild(createCopyIconSvg(16));
+      copyLabelSpan.textContent = T.copyBtn;
+    }
 
     async function handleExport(action) {
       if (!currentCardEl || isExporting) return;
       isExporting = true;
       copyBtn.disabled = true;
       downloadBtn.disabled = true;
+      clearTimeout(copyFeedbackTimer);
 
       if (action === 'copy') {
         copyLabelSpan.textContent = T.generating;
@@ -1938,18 +2454,24 @@
           showToast(T.downloadedToast);
         } else {
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          showToast(T.copiedToast);
+          announceNative(T.copiedToast);
+          copyIconWrap.textContent = '';
+          copyIconWrap.appendChild(createCheckIconSvg(16));
+          copyLabelSpan.textContent = T.copiedToast;
+          copyFeedbackTimer = setTimeout(resetCopyBtnVisual, 1800);
         }
       } catch (err) {
         console.error('[Gemini Share Image]', err);
         showToast(T.failedToast, true);
+        if (action === 'copy') resetCopyBtnVisual();
       } finally {
         isExporting = false;
         copyBtn.disabled = false;
         downloadBtn.disabled = false;
-        copyLabelSpan.textContent = T.copyBtn;
-        downloadBtn.textContent = '';
-        downloadBtn.appendChild(createDownloadIconSvg(18));
+        if (action !== 'copy') {
+          downloadBtn.textContent = '';
+          downloadBtn.appendChild(createDownloadIconSvg(18));
+        }
       }
     }
 
@@ -1959,7 +2481,7 @@
       padding: '0 14px',
       borderRadius: '10px',
       border: 'none',
-      background: '#3b82f6',
+      background: ACCENT_COLOR,
       color: '#ffffff',
       fontSize: '14px',
       fontWeight: '600',
@@ -1972,13 +2494,13 @@
     }, {
       type: 'button',
       onClick: () => handleExport('copy'),
-    }, [createCopyIconSvg(16), copyLabelSpan]);
+    }, [copyIconWrap, copyLabelSpan]);
 
     copyBtn.addEventListener('mouseenter', () => {
-      if (!isExporting) copyBtn.style.background = '#2563eb';
+      if (!isExporting) copyBtn.style.background = ACCENT_HOVER;
     });
     copyBtn.addEventListener('mouseleave', () => {
-      copyBtn.style.background = '#3b82f6';
+      copyBtn.style.background = ACCENT_COLOR;
     });
 
     const downloadBtn = el('button', {
@@ -2013,21 +2535,20 @@
       downloadBtn.style.borderColor = '#3b3e47';
     });
 
-    sidebar.appendChild(
-      el('div', {
-        marginTop: 'auto',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        paddingTop: '6px',
-      }, {}, [copyBtn, downloadBtn])
-    );
+    const actionFooter = el('div', {}, { className: 'gsi-footer' }, [copyBtn, downloadBtn]);
 
-    dialog.appendChild(sidebar);
-    dialog.appendChild(previewWrap);
+    sidebar.appendChild(controlsScroll);
+    sidebar.appendChild(actionFooter);
+
+    modalBody.appendChild(previewWrap);
+    modalBody.appendChild(sidebar);
+
+    dialog.appendChild(modalHeader);
+    dialog.appendChild(modalBody);
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
 
+    resizeObserver?.observe(previewWrap);
     refreshPreviewImmediate();
   }
 
@@ -2310,7 +2831,7 @@
       padding: '8px 14px',
       borderRadius: '8px',
       border: 'none',
-      background: '#3b82f6',
+      background: ACCENT_COLOR,
       color: '#ffffff',
       fontSize: '13px',
       fontWeight: '600',
