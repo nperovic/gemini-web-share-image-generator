@@ -4,7 +4,7 @@
 // @name:zh-CN        Google Gemini 网页版对话与划词分享图生成
 // @name:en           Google Gemini Web Share Image Generator (Quote Cards & Long Screenshots)
 // @namespace         https://gemini.google.com/
-// @version           2.7.1
+// @version           2.7.2
 // @description       Seamlessly integrates into Gemini's native "Ask Gemini" highlight pill to create quote cards from selected text or long screenshots of full chats. Preserves native code font, customizable width, font size, font, theme, and metadata bar—100% local & lag-free.
 // @description:zh-TW 與 Gemini 原生「問問 Gemini」無縫合併為單一膠囊選單，反白文字即可建立摘錄分享卡，也支援整段對話長圖；保留網頁原生等寬程式碼字型，懸浮按鈕支援單圖示切換深淺主題與右鍵選單控制，流暢不延遲
 // @description:zh-CN 与 Gemini 原生「问问 Gemini」无缝合并为单一胶囊菜单，划词即可生成金句分享卡，也支持整段对话长图；保留网页原生等宽代码字体，悬浮按钮支持单图标切换深浅主题与右键菜单控制，流畅零卡顿
@@ -491,6 +491,99 @@
     document.head.appendChild(style);
   }
 
+  // ===== 判斷選取範圍是否落在對話內容內（排除輸入框與非對話介面） =====
+  const CONVERSATION_CONTENT_SELECTOR = [
+    'user-query .query-text',
+    'user-query .query-text-line',
+    'user-query [class*="query-text"]',
+    'model-response message-content',
+    'message-content .markdown',
+    'message-content .markdown-main-panel',
+    'message-content',
+  ].join(', ');
+
+  const CONVERSATION_EXCLUDED_SELECTOR = [
+    'input',
+    'textarea',
+    'select',
+    '[contenteditable="true"]',
+    '[contenteditable=""]',
+    '[contenteditable="plaintext-only"]',
+    '[role="textbox"]',
+    'rich-textarea',
+    'input-area-v2',
+    '.ql-editor',
+    'button',
+    '[role="button"]',
+    'model-thoughts',
+    '.thoughts',
+    'response-actions',
+    'message-actions',
+    'tts-control',
+    'copy-button',
+    'export-to-sheets-button',
+    '.code-block-decoration',
+    '.table-footer',
+    `#${MODAL_ID}`,
+    `#${SEL_BTN_ID}`,
+    `#${BTN_ID}`,
+    `#${HIDE_PROMPT_ID}`,
+    'highlight-to-ask-menu',
+  ].join(', ');
+
+  function toElement(node) {
+    if (!node) return null;
+    return node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  }
+
+  function resolveRangeBoundaryElement(range, isEnd) {
+    let node = isEnd ? range.endContainer : range.startContainer;
+    const offset = isEnd ? range.endOffset : range.startOffset;
+
+    if (node && node.nodeType === Node.ELEMENT_NODE) {
+      if (!isEnd && offset < node.childNodes.length) {
+        node = node.childNodes[offset];
+      } else if (isEnd && offset > 0 && offset <= node.childNodes.length) {
+        node = node.childNodes[offset - 1];
+      } else if (isEnd && offset === 0) {
+        let cur = node;
+        while (cur && cur !== range.commonAncestorContainer && !cur.previousSibling) {
+          cur = cur.parentNode;
+        }
+        if (cur && cur !== range.commonAncestorContainer && cur.previousSibling) {
+          cur = cur.previousSibling;
+          while (cur.lastChild) cur = cur.lastChild;
+          node = cur;
+        }
+      }
+    }
+    return toElement(node);
+  }
+
+  function isElementInConversationContent(elNode) {
+    if (!elNode || !elNode.isConnected) return false;
+    if (elNode.isContentEditable) return false;
+    if (elNode.closest(CONVERSATION_EXCLUDED_SELECTOR)) return false;
+    return Boolean(elNode.closest(CONVERSATION_CONTENT_SELECTOR));
+  }
+
+  function isSelectionInConversation(sel = window.getSelection()) {
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') &&
+      activeEl.selectionStart !== activeEl.selectionEnd
+    ) {
+      return false;
+    }
+
+    const range = sel.getRangeAt(0);
+    const startEl = resolveRangeBoundaryElement(range, false);
+    const endEl = resolveRangeBoundaryElement(range, true);
+    return isElementInConversationContent(startEl) && isElementInConversationContent(endEl);
+  }
+
   // ===== 擷取選取文字、程式碼與前後文（零 reflow） =====
   function captureCurrentSelection() {
     const sel = window.getSelection();
@@ -503,6 +596,7 @@
     const range = sel.getRangeAt(0);
     const modal = document.getElementById(MODAL_ID);
     if (modal && modal.contains(range.commonAncestorContainer)) return null;
+    if (!isSelectionInConversation(sel)) return null;
 
     let block = range.commonAncestorContainer;
     if (block.nodeType === Node.TEXT_NODE) block = block.parentElement;
@@ -2742,7 +2836,7 @@
       }
 
       const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+      if (!sel || sel.isCollapsed || !sel.toString().trim() || !isSelectionInConversation(sel)) {
         hideSelectionPopover();
         return;
       }
